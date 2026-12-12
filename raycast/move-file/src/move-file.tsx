@@ -19,7 +19,6 @@ function runMove(from: string, to: string): Promise<string> {
 
 export default function MoveFile() {
   const [initialSource, setInitialSource] = useState<string>();
-  const [editedSource, setEditedSource] = useState<string>();
   const [destinationError, setDestinationError] = useState<string>();
   const isMoving = useRef(false);
 
@@ -27,9 +26,7 @@ export default function MoveFile() {
     void inspectFinderSelection().then(({ from }) => setInitialSource(from));
   }, []);
 
-  const source = editedSource ?? initialSource ?? "";
-
-  async function handleSubmit({ to }: { to: string }) {
+  async function handleSubmit({ from, to }: { from: string; to: string }) {
     if (isMoving.current) return;
     if (!to) {
       setDestinationError("Enter a destination path.");
@@ -38,7 +35,7 @@ export default function MoveFile() {
 
     isMoving.current = true;
     try {
-      const message = await runMove(source, to);
+      const message = await runMove(from, to);
       await showToast({ style: Toast.Style.Success, title: "Move Complete", message });
     } catch (error) {
       await showToast({
@@ -66,8 +63,7 @@ export default function MoveFile() {
       <Form.TextField
         id="from"
         title="From"
-        value={source}
-        onChange={setEditedSource}
+        defaultValue={initialSource}
         placeholder="Newest file in Downloads"
         autoFocus={initialSource === ""}
       />

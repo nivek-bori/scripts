@@ -1,5 +1,10 @@
 import { getSelectedFinderItems } from "@raycast/api";
+import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 interface FinderSelection {
   paths: string[];
@@ -7,10 +12,28 @@ interface FinderSelection {
   result: string;
 }
 
+async function readFinderPaths(): Promise<string[]> {
+  try {
+    const items = await getSelectedFinderItems();
+    if (items.length > 0) return items.map(({ path }) => path);
+  } catch {
+    // The Raycast API requires Finder to be frontmost.
+  }
+
+  // Finder keeps its selection after Raycast takes focus.
+  const { stdout } = await execFileAsync(
+    "/usr/bin/osascript",
+    ["-l", "JavaScript", "-e", 'JSON.stringify(Application("com.apple.finder").selection().map((item) => item.url()))'],
+    { timeout: 10_000 },
+  );
+  const urls: string[] = JSON.parse(stdout);
+  return urls.map((url) => fileURLToPath(url));
+}
+
 export async function inspectFinderSelection(): Promise<FinderSelection> {
   let paths: string[];
   try {
-    paths = (await getSelectedFinderItems()).map(({ path }) => path);
+    paths = await readFinderPaths();
   } catch (error) {
     return { paths: [], from: "", result: `Finder selection lookup failed: ${String(error)}` };
   }
