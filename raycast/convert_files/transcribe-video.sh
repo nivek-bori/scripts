@@ -1,1 +1,1 @@
-/Users/kevinboriboonsomsin/Github/scripts/whisper-tools/raycast/transcribe-video.sh
+../../whisper-tools/raycast/transcribe-video.sh
