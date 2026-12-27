@@ -62,7 +62,7 @@ export function intervalChoices(current: number): number[] {
 }
 
 export function formatSummary(settings: ResolvedAppSettings): string {
-  const labels = { minimize: "Minimize", quit: "Quit", open: "Open", maximize: "Maximize" };
+  const labels = { minimize: "Auto Minimize", quit: "Auto Quit", open: "Auto Open", maximize: "Auto Maximize" };
   const enabled: string[] = [];
   if (settings.maximize.enabled) enabled.push(labels.maximize);
   for (const rule of ["minimize", "quit", "open"] as const) {
