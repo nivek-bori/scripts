@@ -48,8 +48,8 @@ export function sameAppSettings(first: AppSettings | undefined, second: AppSetti
 export function toggleRule(settings: ResolvedAppSettings, rule: RuleName): ResolvedAppSettings {
   const enabled = !settings[rule].enabled;
   const updated = { ...settings, [rule]: { ...settings[rule], enabled } };
-  if (rule === "quit") updated.open = { ...settings.open, enabled: !enabled };
-  if (rule === "open") updated.quit = { ...settings.quit, enabled: !enabled };
+  if (enabled && rule === "quit") updated.open = { ...settings.open, enabled: false };
+  if (enabled && rule === "open") updated.quit = { ...settings.quit, enabled: false };
   return updated;
 }
 

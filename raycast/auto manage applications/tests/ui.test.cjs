@@ -174,9 +174,9 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
 
   await enter("quit");
   assert.deepEqual(accessories("quit"), []);
-  assert.deepEqual(accessories("open"), [{ text: "7.5 min" }]);
+  assert.deepEqual(accessories("open"), []);
   assert.equal(actions(row("quit"))[0].props.title, "Enable Auto Quit");
-  assert.equal(summary(), "Maximize · Minimize 5 min · Open 7.5 min");
+  assert.equal(summary(), "Maximize · Minimize 5 min");
   await enter("quit");
   assert.deepEqual(accessories("quit"), [{ text: "30 min" }]);
   assert.deepEqual(accessories("open"), []);
@@ -204,14 +204,15 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
   assert.deepEqual(accessories("quit"), []);
   assert.equal(summary(), "Maximize · Minimize 5 min · Open 8 min");
   await enter("open");
-  assert.deepEqual(accessories("quit"), [{ text: "30 min" }]);
-  assert.equal(summary(), "Maximize · Minimize 5 min · Quit 30 min");
+  assert.deepEqual(accessories("open"), []);
+  assert.deepEqual(accessories("quit"), []);
+  assert.equal(summary(), "Maximize · Minimize 5 min");
   await enter("maximize");
   assert.deepEqual(accessories("maximize"), []);
-  assert.deepEqual(disk.apps[application.bundleId], { ...initial, open: rule(false, 8), maximize: { enabled: false } });
+  assert.deepEqual(disk.apps[application.bundleId], { ...initial, quit: rule(false, 30), open: rule(false, 8), maximize: { enabled: false } });
   pop();
   assert.equal(views.at(-1), root);
   assert.equal(rootItem().props.id, application.bundleId);
-  assert.equal(summary(), "Minimize 5 min · Quit 30 min");
+  assert.equal(summary(), "Minimize 5 min");
   t.diagnostic(`Return to ${rootItem().props.title}: ${summary()}; disabled Open retains 8 min`);
 });

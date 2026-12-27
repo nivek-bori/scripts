@@ -76,22 +76,22 @@ test("fallback only applies without an explicit Maximize flag", (t) => {
   assert.equal(config.sameAppSettings(explicit, apps[blob.bundleId]), false);
 });
 
-test("Quit and Open toggles complement one another and retain independent intervals", (t) => {
+test("Quit and Open turn each other off when turned on and keep each other when turned off", (t) => {
   const { config } = fixture(t);
   const initial = { ...explicit, maximize: { enabled: true } };
-  let settings = initial;
-  for (const [toggle, quit, open, summary] of [
-    ["quit", false, true, "Maximize · Minimize 5 min · Open 7.5 min"],
-    ["quit", true, false, "Maximize · Minimize 5 min · Quit 30 min"],
-    ["open", false, true, "Maximize · Minimize 5 min · Open 7.5 min"],
-    ["open", true, false, "Maximize · Minimize 5 min · Quit 30 min"],
-  ]) {
-    settings = config.toggleRule(settings, toggle);
-    assert.deepEqual(settings, { quit: rule(quit, 30), minimize: rule(true, 5), open: rule(open, 7.5), maximize: { enabled: true } });
-    assert.equal(config.formatSummary(settings), summary);
-    t.diagnostic(`Toggle ${toggle}: ${summary} (saved quit 30 min, minimize 5 min, open 7.5 min)`);
-  }
-  assert.deepEqual(settings, initial);
+  let settings = config.toggleRule(initial, "open");
+  assert.deepEqual(settings, { quit: rule(false, 30), minimize: rule(true, 5), open: rule(true, 7.5), maximize: { enabled: true } });
+  assert.equal(config.formatSummary(settings), "Maximize · Minimize 5 min · Open 7.5 min");
+  settings = config.toggleRule(settings, "quit");
+  assert.deepEqual(settings, { quit: rule(true, 30), minimize: rule(true, 5), open: rule(false, 7.5), maximize: { enabled: true } });
+  assert.equal(config.formatSummary(settings), "Maximize · Minimize 5 min · Quit 30 min");
+  settings = config.toggleRule(settings, "quit");
+  assert.deepEqual(settings, { quit: rule(false, 30), minimize: rule(true, 5), open: rule(false, 7.5), maximize: { enabled: true } });
+  assert.equal(config.formatSummary(settings), "Maximize · Minimize 5 min");
+  settings = config.toggleRule(settings, "open");
+  assert.deepEqual(settings, { quit: rule(false, 30), minimize: rule(true, 5), open: rule(true, 7.5), maximize: { enabled: true } });
+  settings = config.toggleRule(settings, "open");
+  assert.deepEqual(settings, { quit: rule(false, 30), minimize: rule(true, 5), open: rule(false, 7.5), maximize: { enabled: true } });
   const defaults = config.resolveAppSettings({ apps: {} }, blob);
   assert.equal(config.toggleRule(defaults, "quit").open.enabled, false);
   assert.equal(config.toggleRule(defaults, "open").quit.enabled, false);
