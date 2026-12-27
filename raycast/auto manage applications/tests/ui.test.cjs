@@ -122,7 +122,7 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
   const summary = () => rootItem().props.accessories[0]?.text;
   assert.equal(root.tree.props.searchBarPlaceholder, "Search applications...");
   assert.equal(rootItem().props.id, application.bundleId);
-  assert.equal(summary(), "Auto Maximize · Auto Minimize 5 min · Auto Quit 30 min");
+  assert.equal(summary(), "Auto Maximize · Minimize 5 min · Quit 30 min");
   const openRules = actions(rootItem())[0];
   assert.equal(openRules.type, raycast.Action.Push);
   const ruleView = mount(openRules.props.target);
@@ -176,11 +176,11 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
   assert.deepEqual(accessories("quit"), []);
   assert.deepEqual(accessories("open"), []);
   assert.equal(actions(row("quit"))[0].props.title, "Enable Auto Quit");
-  assert.equal(summary(), "Auto Maximize · Auto Minimize 5 min");
+  assert.equal(summary(), "Auto Maximize · Minimize 5 min");
   await enter("quit");
   assert.deepEqual(accessories("quit"), [{ text: "30 min" }]);
   assert.deepEqual(accessories("open"), []);
-  assert.equal(summary(), "Auto Maximize · Auto Minimize 5 min · Auto Quit 30 min");
+  assert.equal(summary(), "Auto Maximize · Minimize 5 min · Quit 30 min");
 
   const openPicker = shortcut("open");
   assert.deepEqual(children(openPicker.tree).find((item) => item.props.title === "7.5 minutes").props.accessories, [{ text: "Current" }]);
@@ -191,7 +191,7 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
   assert.equal(views.at(-1), openPicker);
   assert.equal(toasts.at(-1).title, "Could Not Update Settings");
   assert.equal(disk.apps[application.bundleId].open.minutes, 7.5);
-  assert.equal(summary(), "Auto Maximize · Auto Minimize 5 min · Auto Quit 30 min");
+  assert.equal(summary(), "Auto Maximize · Minimize 5 min · Quit 30 min");
   rejectWrite = false;
   await chooseEight.props.onAction();
   flush();
@@ -202,11 +202,11 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
   await enter("open");
   assert.deepEqual(accessories("open"), [{ text: "8 min" }]);
   assert.deepEqual(accessories("quit"), []);
-  assert.equal(summary(), "Auto Maximize · Auto Minimize 5 min · Auto Open 8 min");
+  assert.equal(summary(), "Auto Maximize · Minimize 5 min · Open 8 min");
   await enter("open");
   assert.deepEqual(accessories("open"), []);
   assert.deepEqual(accessories("quit"), []);
-  assert.equal(summary(), "Auto Maximize · Auto Minimize 5 min");
+  assert.equal(summary(), "Auto Maximize · Minimize 5 min");
   await enter("maximize");
   assert.deepEqual(accessories("maximize"), []);
   assert.deepEqual(disk.apps[application.bundleId], { ...initial, quit: rule(false, 30), open: rule(false, 8), maximize: { enabled: false } });
