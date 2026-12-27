@@ -1,2 +1,10 @@
 .DS_Store
-/focus/
+.env
+.env.local
+node_modules/
+dist/
+.build/
+.venv/
+__pycache__/
+*.pyc
+raycast-env.d.ts
