@@ -1,0 +1,970 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-focus-proof'; font-src data:; base-uri 'none'; form-action 'none'">
+  <title>Focus proof</title>
+  <style>
+    @font-face {
+      font-family: "DM Sans";
+      src: url("data:font/woff2;base64,__DM_SANS_BASE64__") format("woff2");
+      font-style: normal;
+      font-weight: 100 1000;
+      font-display: swap;
+    }
+
+    :root {
+      color-scheme: light;
+      --text: #1c3123;
+      --accent: #24583c;
+      --icon: #2f7a4c;
+      --border: #c4d5c4;
+      --side: 32px;
+      color: var(--text);
+      font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 15px;
+      line-height: 1.45;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: auto; margin: 0; background: transparent; }
+    body { overflow: hidden; }
+    p { margin: 0; }
+    button, input, select, textarea { font: inherit; }
+    button { color: inherit; cursor: pointer; }
+    button:disabled { cursor: default; opacity: .55; }
+    :focus-visible { outline: 2px solid #348356; outline-offset: 2px; }
+
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .icon {
+      width: 18px;
+      height: 18px;
+      flex: 0 0 auto;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      max-height: 100vh;
+      overflow: hidden;
+      background: #f8fbf6;
+      border: 1px solid #c3d3c2;
+      border-radius: 22px;
+      color: var(--text);
+    }
+
+    .titlebar {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 58px;
+      padding: 18px var(--side) 6px var(--side);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      color: #2a5a3c;
+      font-size: 19.5px;
+      font-weight: 650;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+    .brand .icon { width: 23.4px; height: 23.4px; }
+    .outlined {
+      border: 1px solid #bcd0bb;
+      border-radius: 9px;
+      background: #ffffff;
+      color: var(--accent);
+    }
+    .outlined:enabled:hover { background: #edf5eb; }
+    .titlebar-end { display: flex; flex: 0 0 auto; align-items: center; gap: 12px; }
+    .back-button {
+      display: inline-flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 14px 0 10px;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+    }
+    .preview-status {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 10px;
+      color: var(--accent);
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .close-button {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+    }
+
+    .body {
+      flex: 1 1 auto;
+      min-height: 0;
+      margin: 0;
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 18px var(--side) 0;
+    }
+    .content, .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .content > *, .stack > * { flex: 0 0 auto; }
+    h1 {
+      margin: 0;
+      font-size: 26px;
+      font-weight: 650;
+      letter-spacing: -0.4px;
+      line-height: 1.2;
+    }
+    h1:focus-visible { outline: none; }
+    .supporting { color: #3f5a48; line-height: 1.5; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip { position: relative; }
+    .chip span {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 42px;
+      padding: 0 16px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: #ffffff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip .icon { color: var(--icon); }
+    .chip input { position: absolute; opacity: 0; }
+    .chip input:enabled:not(:checked) + span:hover { background: #edf5eb; }
+    .chip input:checked + span { border-color: var(--accent); background: var(--accent); color: #f5fbf4; }
+    .chip input:checked + span .icon { color: #f5fbf4; }
+    .chip input:focus-visible + span { outline: 2px solid #348356; outline-offset: 2px; }
+    .chip input:disabled + span { cursor: default; opacity: .55; }
+    .recap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid #d6e2d5;
+    }
+    .recap h1, .recap p {
+      display: -webkit-box;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      -webkit-box-orient: vertical;
+    }
+    .recap h1 { -webkit-line-clamp: 2; }
+    .recap p { -webkit-line-clamp: 3; }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+    .label {
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 650;
+    }
+
+    input[type="text"], textarea {
+      display: block;
+      width: 100%;
+      min-height: 50px;
+      padding: 12px 15px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #ffffff;
+      color: var(--text);
+      font-size: 16px;
+      line-height: 1.45;
+    }
+    input::placeholder, textarea::placeholder { color: #5f7263; opacity: 1; }
+    textarea {
+      height: 78px;
+      min-height: 78px;
+      max-height: 160px;
+      overflow-y: hidden;
+      resize: none;
+    }
+    [aria-invalid="true"] { border-color: #9a5b17; }
+    .tiles {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .tile {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 84px;
+      padding: 0 2px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #ffffff;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+    .tile .icon { width: 20px; height: 20px; color: var(--icon); }
+    .tile:enabled:hover { background: #edf5eb; }
+    .recording-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+    .attachments {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      margin: 12px 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .attachment {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      color: #2c4a35;
+      font-size: 15px;
+      line-height: 1.5;
+    }
+    .attachment > .icon { color: var(--icon); }
+    .attachment b {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      color: #1a2f21;
+      font-weight: 650;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .text-button {
+      flex: 0 0 auto;
+      padding: 2px 0;
+      border: 0;
+      background: transparent;
+      color: var(--accent);
+      font-size: 15px;
+      font-weight: 650;
+      text-decoration: none;
+    }
+    .text-button:enabled:hover { color: #1c4931; }
+    .attachment .text-button { padding: 0; }
+    .recording b { flex: 0 1 auto; }
+    .recording span { flex: 0 0 auto; }
+    .recording .text-button { margin-left: auto; }
+
+    .check {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 16px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #ffffff;
+    }
+    .check-head { display: flex; justify-content: space-between; gap: 12px; font-weight: 650; }
+    .bar { height: 8px; overflow: hidden; border-radius: 999px; background: #dbe7d9; }
+    .bar div { width: 0; height: 100%; background: var(--icon); }
+
+    .notice {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 13px 15px;
+      border-radius: 12px;
+      background: #e8f2e6;
+      color: var(--accent);
+      font-size: 15px;
+      line-height: 1.45;
+    }
+    .notice.rejected { background: #fbf2e4; color: #5e4116; }
+    .notice-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+    .footer {
+      flex: 0 0 auto;
+      padding: 26px var(--side) 30px;
+    }
+    .verify {
+      display: block;
+      width: 100%;
+      height: 56px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #f5fbf4;
+      font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 17px;
+      font-weight: 700;
+    }
+    .verify:enabled:hover { background: #1c4931; }
+    .verify.cancel { border: 1px solid #bcd0bb; background: #ffffff; color: var(--accent); }
+    .verify.cancel:enabled:hover { background: #edf5eb; }
+
+    @media (max-width: 479px) {
+      :root { --side: 20px; }
+      .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="visually-hidden" aria-hidden="true" focusable="false">
+    <symbol id="leaf" viewBox="0 0 24 24">
+      <path d="M11 20a10 10 0 0010-10 25.9 25.9 0 00-1.04-7.281 1 1 0 00-1.755-.325C15.833 5.5 13 5.5 9.8 6.1A7 7 0 0011 20"/>
+      <path d="M2 21a5 5 0 012.911-4.544C7.613 15.212 8.351 15.24 11 13"/>
+    </symbol>
+    <symbol id="arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></symbol>
+    <symbol id="briefcase" viewBox="0 0 24 24">
+      <path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
+      <rect width="20" height="14" x="2" y="6" rx="2"/>
+    </symbol>
+    <symbol id="flower-2" viewBox="0 0 24 24">
+      <path d="M12 5a3 3 0 1 1 3 3m-3-3a3 3 0 1 0-3 3m3-3v1M9 8a3 3 0 1 0 3 3M9 8h1m5 0a3 3 0 1 1-3 3m3-3h-1m-2 3v-1"/>
+      <circle cx="12" cy="8" r="2"/>
+      <path d="M12 10v12M12 22c4.2 0 7-1.667 7-5-4.2 0-7 1.667-7 5ZM12 22c-4.2 0-7-1.667-7-5 4.2 0 7 1.667 7 5Z"/>
+    </symbol>
+    <symbol id="palette" viewBox="0 0 24 24">
+      <path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/>
+      <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/>
+      <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/>
+      <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/>
+      <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>
+    </symbol>
+    <symbol id="book-open" viewBox="0 0 24 24">
+      <path d="M12 5v16M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/>
+    </symbol>
+    <symbol id="circle-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="12" r="10"/></symbol>
+    <symbol id="notebook-pen" viewBox="0 0 24 24">
+      <path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4M2 6h4M2 10h4M2 14h4M2 18h4"/>
+      <path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/>
+    </symbol>
+    <symbol id="graduation-cap" viewBox="0 0 24 24">
+      <path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/>
+      <path d="M22 10v6M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>
+    </symbol>
+    <symbol id="images" viewBox="0 0 24 24">
+      <path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/>
+      <path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/>
+      <circle cx="13" cy="7" r="1" fill="currentColor"/>
+      <rect x="8" y="2" width="14" height="14" rx="2"/>
+    </symbol>
+    <symbol id="folder-open" viewBox="0 0 24 24">
+      <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>
+    </symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="screenshot" viewBox="0 0 24 24">
+      <path d="M3 7V5a2 2 0 0 1 2-2h2m10 0h2a2 2 0 0 1 2 2v2m0 10v2a2 2 0 0 1-2 2h-2m-10 0H5a2 2 0 0 1-2-2v-2m4-5h10"/>
+    </symbol>
+    <symbol id="camera" viewBox="0 0 24 24">
+      <path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/>
+      <circle cx="12" cy="13" r="3"/>
+    </symbol>
+    <symbol id="monitor-record" viewBox="0 0 24 24">
+      <rect width="20" height="14" x="2" y="3" rx="2"/>
+      <path d="M8 21h8M12 17v4"/>
+      <circle cx="12" cy="10" r="2.5" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="upload" viewBox="0 0 24 24">
+      <path d="M12 3v12m5-7-5-5-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+    </symbol>
+    <symbol id="image" viewBox="0 0 24 24">
+      <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
+      <circle cx="9" cy="9" r="2"/>
+      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+    </symbol>
+    <symbol id="film" viewBox="0 0 24 24">
+      <rect width="18" height="18" x="3" y="3" rx="2"/>
+      <path d="M7 3v18M3 7.5h4M3 12h18M3 16.5h4M17 3v18M17 7.5h4M17 16.5h4"/>
+    </symbol>
+    <symbol id="document" viewBox="0 0 24 24">
+      <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/>
+      <path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8m8 4H8m8 4H8"/>
+    </symbol>
+  </svg>
+
+  <main class="panel" id="panel" aria-label="Focus proof">
+    <header class="titlebar">
+      <span class="brand" id="brand"><svg class="icon" aria-hidden="true"><use href="#leaf"/></svg>Focus proof</span>
+      <span class="titlebar-end">
+        <button class="back-button outlined" id="back" type="button" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#arrow-left"/></svg>Back
+        </button>
+        <span class="preview-status" id="preview" hidden>
+          Preview
+          <button class="close-button outlined" id="close" type="button" aria-label="Close preview" title="Close preview">
+            <svg class="icon" aria-hidden="true"><use href="#cross"/></svg>
+          </button>
+        </span>
+      </span>
+    </header>
+
+    <form class="body" id="focus-form" autocomplete="off" novalidate>
+      <div class="content" id="content">
+        <section class="stack" id="plan">
+          <h1 id="plan-heading" tabindex="-1">What are you doing?</h1>
+          <div class="chips" role="radiogroup" aria-labelledby="plan-heading">
+            <label class="chip"><input type="radio" name="activity" value="work" checked><span><svg class="icon" aria-hidden="true"><use href="#briefcase"/></svg>Work</span></label>
+            <label class="chip"><input type="radio" name="activity" value="meditation"><span><svg class="icon" aria-hidden="true"><use href="#flower-2"/></svg>Meditation</span></label>
+            <label class="chip"><input type="radio" name="activity" value="art"><span><svg class="icon" aria-hidden="true"><use href="#palette"/></svg>Art</span></label>
+            <label class="chip"><input type="radio" name="activity" value="read"><span><svg class="icon" aria-hidden="true"><use href="#book-open"/></svg>Read</span></label>
+            <label class="chip"><input type="radio" name="activity" value="go"><span><svg class="icon" aria-hidden="true"><use href="#circle-dot"/></svg>Go</span></label>
+            <label class="chip"><input type="radio" name="activity" value="journal"><span><svg class="icon" aria-hidden="true"><use href="#notebook-pen"/></svg>Journal</span></label>
+            <label class="chip"><input type="radio" name="activity" value="learn"><span><svg class="icon" aria-hidden="true"><use href="#graduation-cap"/></svg>Learn</span></label>
+          </div>
+          <p class="supporting" id="activity-text" hidden></p>
+          <div class="field" id="task-field">
+            <label class="label" for="task">Task</label>
+            <input id="task" type="text" placeholder="What are you working on?" required>
+          </div>
+          <div class="field" id="step-field">
+            <label class="label" for="step">Small step</label>
+            <textarea id="step" placeholder="One concrete step, 10 minutes or more" required></textarea>
+          </div>
+          <div class="field" id="summary-field" hidden>
+            <label class="label" id="summary-label" for="summary"></label>
+            <textarea id="summary" required></textarea>
+          </div>
+        </section>
+
+        <section class="stack" id="proof" hidden>
+          <div class="recap">
+            <h1 id="recap-title" tabindex="-1" dir="auto"></h1>
+            <p class="supporting" id="recap-line" dir="auto"></p>
+          </div>
+          <div class="field" id="evidence">
+            <span class="label" id="evidence-label">Evidence</span>
+            <div class="tiles" role="group" aria-labelledby="evidence-label">
+              <button class="tile" type="button" data-capture="screenshot">
+                <svg class="icon" aria-hidden="true"><use href="#screenshot"/></svg>Screenshot
+              </button>
+              <button class="tile" type="button" data-capture="photo">
+                <svg class="icon" aria-hidden="true"><use href="#camera"/></svg>Camera
+              </button>
+              <button class="tile" type="button" data-capture="record">
+                <svg class="icon" aria-hidden="true"><use href="#monitor-record"/></svg>Record screen
+              </button>
+              <button class="tile" type="button" data-capture="upload">
+                <svg class="icon" aria-hidden="true"><use href="#upload"/></svg>Upload
+              </button>
+            </div>
+            <ul class="attachments" id="attachments" aria-label="Attachments" hidden></ul>
+          </div>
+          <div class="stack" id="meditation" hidden>
+            <div class="field" id="recording-choose">
+              <span class="label" id="recording-label">Add today’s recording</span>
+              <div class="tiles recording-tiles" role="group" aria-labelledby="recording-label">
+                <button class="tile" type="button" data-source="photos">
+                  <svg class="icon" aria-hidden="true"><use href="#images"/></svg>Choose from Photos
+                </button>
+                <button class="tile" type="button" data-source="file">
+                  <svg class="icon" aria-hidden="true"><use href="#folder-open"/></svg>Choose a file
+                </button>
+              </div>
+            </div>
+            <div class="attachment recording" id="recording" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#film"/></svg>
+              <b id="recording-name" dir="auto"></b>
+              <span id="recording-source"></span>
+              <button class="text-button" id="recording-remove" type="button" aria-label="Remove recording">Remove</button>
+            </div>
+            <div class="check" id="check" hidden>
+              <div class="check-head"><span id="check-text"></span><span id="check-percent"></span></div>
+              <div class="bar" id="check-bar" role="progressbar" aria-label="Eye check progress" aria-valuemin="0" aria-valuemax="100"><div id="check-fill"></div></div>
+            </div>
+          </div>
+        </section>
+
+        <div class="notice" id="notice" hidden>
+          <p class="notice-text" id="notice-text"></p>
+        </div>
+      </div>
+    </form>
+
+    <footer class="footer">
+      <button class="verify" id="verify" type="submit" form="focus-form">Continue to evidence</button>
+    </footer>
+    <div id="announcement" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+  </main>
+
+  <script nonce="focus-proof">
+    "use strict";
+
+    const get = (id) => document.getElementById(id);
+    const panel = get("panel");
+    const form = get("focus-form");
+    const content = get("content");
+    const verify = get("verify");
+    const choices = Array.from(document.querySelectorAll('[name="activity"]'));
+    const inputs = {task: get("task"), step: get("step"), summary: get("summary")};
+    const tiles = Array.from(document.querySelectorAll("[data-capture]"));
+    const sourceTiles = Array.from(document.querySelectorAll("[data-source]"));
+    const summaries = {
+      read: ["What content or plot did you cover?", "Describe specific events, arguments, or ideas you read about"],
+      journal: ["What did you journal about?", "Describe the topic and how your reflection developed"],
+      learn: ["What did you learn?", "Describe the concepts, connections, or applications you explored"],
+    };
+    const activityTexts = {
+      meditation: "Meditate for 5 minutes with your eyes closed, and record it on your phone or camera.",
+      art: "Show evidence of what you made.",
+      go: "Show evidence of a game or practice.",
+    };
+    const sourceLabels = {photos: "From Photos", file: "From a file"};
+    const checkMessages = {
+      setup: "Preparing the eye check. This happens once and needs the internet.",
+      check: "Checking on this Mac",
+    };
+    const busyMessages = {
+      screenshot: "Select an area to capture…", photo: "Waiting for the camera…",
+      upload: "Waiting for a file…", record: "Recording screen…", verify: "Codex is checking…",
+      photos: "Waiting for Photos…", file: "Waiting for a file…",
+      paste: "Adding what you copied…",
+    };
+    const closeKeys = new Set(["q", "w", "m", "h"]);
+    const videoTypes = new Set(["mov", "mp4", "m4v", "mpg", "mpeg", "avi", "3gp", "3g2"]);
+    const imageTypes = new Set(["png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "tif", "tiff", "bmp"]);
+    const maxAttachments = 5;
+    const maxAnswerBytes = 8 * 1024;
+    const textareaMax = 160;
+    const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.focusProof;
+    const encoder = new TextEncoder();
+    let state = null;
+    let pending = null;
+    let localError = "";
+    let drafts = new Map();
+    let lastHeight = 0;
+    let step = "plan";
+    let dismissed = null;   // the feedback a change of activity put away
+
+    function updateText(element, value) {
+      if (element.textContent !== value) element.textContent = value;
+    }
+
+    function announce(message) {
+      updateText(get("announcement"), message);
+    }
+
+    function activity() {
+      return choices.find((choice) => choice.checked);
+    }
+
+    function requiredFields(kind) {
+      if (kind === "work") return ["task", "step"];
+      return Object.hasOwn(summaries, kind) ? ["summary"] : [];
+    }
+
+    function checking() {
+      return Boolean(state) && Object.hasOwn(checkMessages, state.busy);
+    }
+
+    // Textareas grow with their text up to 160 px, then scroll.
+    function grow(textarea) {
+      if (textarea.closest("[hidden]")) return;
+      textarea.style.height = "auto";
+      const wanted = textarea.scrollHeight + 2;
+      textarea.style.height = Math.min(Math.max(wanted, 78), textareaMax) + "px";
+      textarea.style.overflowY = wanted > textareaMax ? "auto" : "hidden";
+    }
+
+    function showQuestions() {
+      const kind = activity().value;
+      const fields = requiredFields(kind);
+      for (const name of Object.keys(inputs)) get(name + "-field").hidden = !fields.includes(name);
+      if (fields.includes("summary")) {
+        const [label, placeholder] = summaries[kind];
+        updateText(get("summary-label"), label);
+        inputs.summary.placeholder = placeholder;
+      }
+      updateText(get("activity-text"), activityTexts[kind] || "");
+      get("activity-text").hidden = !activityTexts[kind];
+      grow(inputs.step);
+      grow(inputs.summary);
+    }
+
+    function loadDraft() {
+      const draft = drafts.get(activity().value) || {};
+      for (const [name, input] of Object.entries(inputs)) input.value = draft[name] || "";
+      showQuestions();
+    }
+
+    function attachmentsOf(snapshot) {
+      const list = snapshot && Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
+      return list.filter((item) => item && Number.isInteger(item.id) && typeof item.name === "string");
+    }
+
+    // A display name stays text, without control characters or invisible direction overrides.
+    function safeName(name, fallback = "Attachment") {
+      return name.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, "").trim() || fallback;
+    }
+
+    function iconFor(item) {
+      if (item.fileType === "video") return "film";
+      if (["screenshot", "photo", "image"].includes(item.fileType)) return "image";
+      if (typeof item.fileType === "string") return "document";
+      // A screen recording is a film and a screenshot an image; the camera and uploads go by the file's extension.
+      if (item.kind === "record") return "film";
+      if (item.kind === "screenshot") return "image";
+      const extension = (item.name.match(/\.([A-Za-z0-9]+)$/) || [, ""])[1].toLowerCase();
+      if (videoTypes.has(extension)) return "film";
+      return imageTypes.has(extension) ? "image" : "document";
+    }
+
+    function icon(name) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "icon");
+      svg.setAttribute("aria-hidden", "true");
+      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", "#" + name);
+      svg.appendChild(use);
+      return svg;
+    }
+
+    function showAttachments(list) {
+      const holder = get("attachments");
+      holder.replaceChildren();
+      for (const item of list) {
+        const name = safeName(item.name);
+        const row = document.createElement("li");
+        row.className = "attachment";
+        row.appendChild(icon(iconFor(item)));
+        const label = document.createElement("b");
+        label.dir = "auto";
+        label.textContent = name;
+        label.title = safeName(typeof item.sourceName === "string" ? item.sourceName : item.name);
+        row.appendChild(label);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "text-button";
+        remove.dataset.remove = String(item.id);
+        remove.textContent = "Remove";
+        remove.setAttribute("aria-label", "Remove " + name);
+        remove.addEventListener("click", () => send({action: "remove", id: item.id}));
+        row.appendChild(remove);
+        holder.appendChild(row);
+      }
+      holder.hidden = list.length === 0;
+    }
+
+    function showRecap() {
+      const kind = activity().value;
+      const name = activity().nextElementSibling.textContent;
+      const typed = (field) => inputs[field].value.trim();
+      let title = name, line = "";
+      if (kind === "work") [title, line] = [typed("task"), typed("step")];
+      else if (Object.hasOwn(summaries, kind)) line = typed("summary");
+      else if (kind === "meditation") {
+        title = "5 minutes of meditation";
+        line = "Eyes closed for at least 97% of it. Checked on this Mac, never uploaded.";
+      }
+      for (const [id, text] of [["recap-title", title], ["recap-line", line]]) {
+        updateText(get(id), text);
+        get(id).title = text;
+      }
+      get("recap-line").hidden = !line;
+      updateText(get("evidence-label"), Object.hasOwn(activityTexts, kind) ? "Evidence" : "Show 10 minutes of it");
+    }
+
+    function showRecording() {
+      const recording = state && state.recording;
+      const name = recording && typeof recording.name === "string" ? safeName(recording.name, "Recording") : "";
+      updateText(get("recording-name"), name);
+      get("recording-name").title = name;
+      updateText(get("recording-source"), name && Object.hasOwn(sourceLabels, recording.source) ? sourceLabels[recording.source] : "");
+      get("recording").hidden = !name;
+    }
+
+    function showCheck() {
+      const busy = checking();
+      get("recording-choose").hidden = busy;
+      get("check").hidden = !busy;
+      if (!busy) return;
+      const measured = state.busy === "check";
+      const progress = Number.isFinite(state.progress) ? Math.min(1, Math.max(0, state.progress)) : 0;
+      const percent = Math.round(progress * 100);
+      updateText(get("check-text"), checkMessages[state.busy]);
+      updateText(get("check-percent"), measured ? percent + "%" : "");
+      get("check-bar").hidden = !measured;
+      get("check-bar").setAttribute("aria-valuenow", String(percent));
+      get("check-fill").style.width = percent + "%";
+    }
+
+    // Everything the step and the chosen activity decide.
+    function showStep() {
+      const meditating = activity().value === "meditation";
+      get("plan").hidden = step !== "plan";
+      get("proof").hidden = step !== "proof";
+      get("back").hidden = step !== "proof";
+      get("evidence").hidden = meditating;
+      get("meditation").hidden = !meditating;
+      if (step === "proof") showRecap();
+      verify.classList.toggle("cancel", checking());
+      updateText(verify, checking() ? "Cancel check"
+        : step === "plan" ? (meditating ? "Continue to recording" : "Continue to evidence")
+        : meditating ? "Verify recording" : "Verify with Codex");
+    }
+
+    function goTo(next) {
+      step = next;
+      clearLocalError();
+      showStep();
+      updateControls();
+      form.scrollTop = 0;
+      (step === "proof" ? get("recap-title") : activity()).focus();
+      announce(step === "proof" ? "Evidence step" : "Plan step");
+    }
+
+    function showNotice() {
+      const busy = state && state.busy === "record" && state.finishing === true
+        ? "Preparing the recording…"
+        : state && Object.hasOwn(busyMessages, state.busy) ? busyMessages[state.busy] : "";
+      const feedback = state && typeof state.feedback === "string" && state.feedback !== dismissed ? state.feedback : "";
+      const text = localError || [busy, feedback].filter(Boolean).join("\n");
+      const rejected = Boolean(localError) || (!busy && Boolean(feedback) && state.rejected === true);
+      updateText(get("notice-text"), text);
+      get("notice").classList.toggle("rejected", rejected);
+      get("notice").hidden = !text;
+    }
+
+    function clearLocalError() {
+      for (const input of Object.values(inputs)) {
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("aria-errormessage");
+      }
+      if (localError) {
+        localError = "";
+        showNotice();
+      }
+    }
+
+    function refuse(message, control, field) {
+      localError = message;
+      if (field) {
+        field.setAttribute("aria-invalid", "true");
+        field.setAttribute("aria-errormessage", "notice-text");
+      }
+      showNotice();
+      announce(message);
+      control.focus();
+    }
+
+    function send(message) {
+      if (!bridge || !state) return;
+      pending = message.action;
+      dismissed = null;   // whatever answers this shows, even the same words again
+      updateControls();
+      try {
+        bridge.postMessage(message);
+      } catch {
+        pending = null;
+        updateControls();
+        refuse("Focus proof couldn’t reach Hammerspoon. Try again.", verify);
+      }
+    }
+
+    function updateControls() {
+      const locked = !state || Boolean(state.busy || pending);
+      const full = attachmentsOf(state).length >= maxAttachments;
+      for (const choice of choices) choice.disabled = locked;
+      for (const name of Object.keys(inputs)) inputs[name].disabled = locked || get(name + "-field").hidden;
+      for (const tile of tiles) {
+        tile.disabled = locked || full;
+        if (full) tile.title = "Remove an attachment to add another.";
+        else tile.removeAttribute("title");
+      }
+      for (const tile of sourceTiles) tile.disabled = locked;
+      for (const remove of document.querySelectorAll("[data-remove]")) remove.disabled = locked;
+      get("recording-remove").disabled = locked;
+      get("back").disabled = locked;
+      verify.disabled = checking() ? Boolean(pending) : locked;
+      get("close").disabled = pending === "closePreview";
+    }
+
+    window.renderFocus = function renderFocus(snapshot) {
+      if (!snapshot || typeof snapshot !== "object") return;
+      const previous = state;
+      const freshSession = !previous || previous.preview !== snapshot.preview;
+      const justCompleted = snapshot.preview === true && snapshot.verified === true
+        && (!previous || previous.verified !== true);
+      state = snapshot;
+      pending = null;
+
+      if (freshSession || justCompleted) {
+        drafts = new Map();
+        step = "plan";
+        choices[0].checked = true;
+        showStep();   // the plan is laid out before its textareas are measured again
+        loadDraft();
+        clearLocalError();
+      }
+      if (snapshot.busy || snapshot.feedback !== dismissed) dismissed = null;
+
+      get("preview").hidden = snapshot.preview !== true;
+      showAttachments(attachmentsOf(snapshot));
+      showRecording();
+      showCheck();
+      showStep();
+      if (snapshot.busy || snapshot.feedback) localError = "";
+      showNotice();
+      announce(get("notice").hidden ? (checking() ? checkMessages[snapshot.busy] : "") : get("notice-text").textContent);
+      updateControls();
+    };
+
+    for (const choice of choices) {
+      choice.addEventListener("change", () => {
+        dismissed = state && state.feedback;
+        clearLocalError();
+        showNotice();
+        loadDraft();
+        showStep();
+        updateControls();
+      });
+    }
+
+    for (const [name, input] of Object.entries(inputs)) {
+      input.addEventListener("input", () => {
+        const draft = drafts.get(activity().value) || {};
+        draft[name] = input.value;
+        drafts.set(activity().value, draft);
+        if (input.tagName === "TEXTAREA") grow(input);
+        if (input.hasAttribute("aria-invalid") || localError) clearLocalError();
+      });
+    }
+
+    // The activity and its required details, or null after saying what is missing.
+    function answers() {
+      const result = {activity: activity().value};
+      for (const name of requiredFields(result.activity)) {
+        const input = inputs[name];
+        const value = input.value.trim();
+        const problem = !value ? "Fill this in before continuing."
+          : encoder.encode(value).length > maxAnswerBytes ? "Shorten this answer before continuing."
+          : value.includes("\0") ? "Remove the invalid character from this answer." : "";
+        if (problem) {
+          refuse(problem, input, input);
+          return null;
+        }
+        result[name] = value;
+      }
+      return result;
+    }
+
+    // One button: Continue on step 1; on step 2 Verify, or Cancel while the recording is checked.
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!state || pending) return;
+      if (checking()) return send({action: "cancelCheck"});
+      if (state.busy) return;
+      clearLocalError();
+      const filled = answers();
+      if (!filled) return;
+      if (step === "plan") {
+        if (state.preview !== true && bridge) bridge.postMessage({action: "planned"});
+        return goTo("proof");
+      }
+      if (filled.activity === "meditation") {
+        if (!state.recording) return refuse("Add evidence first.", sourceTiles[0]);
+        return send({action: "verifyRecording"});
+      }
+      if (attachmentsOf(state).length === 0) return refuse("Add evidence first.", tiles[0]);
+      send({action: "verify", answers: filled});
+    });
+
+    for (const tile of tiles) {
+      tile.addEventListener("click", () => send({action: "capture", kind: tile.dataset.capture}));
+    }
+
+    for (const tile of sourceTiles) {
+      tile.addEventListener("click", () => send({action: "chooseRecording", source: tile.dataset.source}));
+    }
+    get("recording-remove").addEventListener("click", () => send({action: "removeRecording"}));
+    get("back").addEventListener("click", () => goTo("plan"));
+    get("close").addEventListener("click", () => send({action: "closePreview"}));
+
+    document.addEventListener("keydown", (event) => {
+      if (event.metaKey && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.isComposing
+          && typeof event.key === "string" && event.key.toLowerCase() === "v"
+          && step === "proof" && activity().value !== "meditation") {
+        event.preventDefault();
+        if (event.repeat || !state || state.busy || pending) return;
+        if (attachmentsOf(state).length >= maxAttachments) return refuse("Remove an attachment to add another.", verify);
+        clearLocalError();
+        return send({action: "capture", kind: "paste"});
+      }
+      if (event.metaKey && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.isComposing
+          && typeof event.key === "string" && closeKeys.has(event.key.toLowerCase()) && state && bridge) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (state.preview === true) {
+          if (pending !== "closePreview") send({action: "closePreview"});
+        } else {
+          // Posted directly, not through send(): send() locks the controls until the next render, and none follows a hide.
+          bridge.postMessage({action: "hide"});
+        }
+        return;
+      }
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && state && state.preview === true && pending !== "closePreview") {
+        event.preventDefault();
+        send({action: "closePreview"});
+      }
+    });
+
+    // The window's height follows the panel. When the window caps the panel, the body scrolls, so the height
+    // asked for is the panel's with the body's whole content in it.
+    function measure() {
+      const body = form;
+      const natural = panel.getBoundingClientRect().height - body.clientHeight + body.scrollHeight;
+      const height = Math.min(4000, Math.max(200, Math.ceil(natural)));
+      if (height === lastHeight) return;
+      lastHeight = height;
+      if (bridge) bridge.postMessage({action: "resize", height});
+    }
+
+    showQuestions();
+    showStep();
+    if (bridge) bridge.postMessage("ready");
+    measure();
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(measure);
+      observer.observe(panel);
+      observer.observe(content);
+    }
+  </script>
+</body>
+</html>

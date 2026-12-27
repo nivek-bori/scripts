@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "verified": {
+      "type": "boolean"
+    },
+    "feedback": {
+      "type": "string"
+    }
+  },
+  "required": ["verified", "feedback"],
+  "additionalProperties": false
+}

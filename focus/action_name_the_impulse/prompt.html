@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-focus-impulse'; font-src data:; base-uri 'none'; form-action 'none'">
+  <title>name the impulse</title>
+  <style>
+    @font-face {
+      font-family: "DM Sans";
+      src: url("data:font/woff2;base64,__DM_SANS_BASE64__") format("woff2");
+      font-weight: 100 1000;
+      font-display: swap;
+    }
+
+    :root {
+      color-scheme: light;
+      color: #1c3123;
+      font: 15px/1.4 "DM Sans", -apple-system, sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: transparent; }
+    form {
+      display: grid;
+      grid-template-rows: auto auto 1fr auto;
+      gap: 10px;
+      min-height: 100vh;
+      padding: 24px clamp(18px, 7vw, 32px);
+      border: 1px solid #c3d3c2;
+      border-radius: 22px;
+      background: #f8fbf6;
+    }
+    label { font-size: 26px; font-weight: 650; letter-spacing: -.025em; }
+    textarea, button { font: inherit; border-radius: 9px; }
+    textarea {
+      width: 100%;
+      min-width: 0;
+      height: 88px;
+      resize: none;
+      border: 1px solid #829f88;
+      padding: 8px 10px;
+      color: #1c3123;
+      background: #fff;
+      caret-color: #24583c;
+    }
+    textarea[aria-invalid="true"] { border-color: #8a392a; }
+    :focus-visible { outline: 2px solid #348356; outline-offset: 2px; }
+    ::selection { color: #1c3123; background: #cce6d1; }
+    footer { display: flex; justify-content: end; }
+    p { margin: 0; color: #395946; font-size: 13px; overflow-wrap: anywhere; }
+    p[data-error="true"] { color: #8a392a; }
+    button {
+      flex-shrink: 0;
+      min-height: 36px;
+      padding: 0 15px;
+      border: 0;
+      background: #24583c;
+      color: #fff;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button:enabled:hover { background: #1d4b32; }
+    button:disabled { opacity: .67; cursor: default; }
+    @media (max-width: 325px) {
+      form { padding-block: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <form novalidate autocomplete="off">
+    <label for="answer">name the impulse</label>
+    <textarea id="answer" maxlength="8192" required aria-describedby="notice" autofocus></textarea>
+    <p id="notice" role="status"></p>
+    <footer>
+      <button type="submit">Check reflection</button>
+    </footer>
+  </form>
+  <script nonce="focus-impulse">
+    const bridge = window.webkit.messageHandlers.focusImpulse;
+    const form = document.querySelector("form");
+    const answer = document.querySelector("#answer");
+    const notice = document.querySelector("#notice");
+    const button = document.querySelector("button");
+    const blank = /^[\s\p{White_Space}]*$/u;
+    const setNotice = (message, error = false) => {
+      notice.textContent = message;
+      notice.dataset.error = String(error);
+    };
+    answer.addEventListener("input", () => {
+      answer.removeAttribute("aria-invalid");
+      setNotice("");
+      bridge.postMessage({action: "edit", answer: answer.value});
+    });
+    answer.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!button.disabled) form.requestSubmit();
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (button.disabled) return;
+      const isBlank = blank.test(answer.value);
+      const tooLong = new TextEncoder().encode(answer.value).length > 8192;
+      if (isBlank || tooLong) {
+        answer.setAttribute("aria-invalid", "true");
+        setNotice(isBlank ? "Enter a reflection to continue." : "Shorten your reflection to 8 KiB or less.", true);
+        answer.focus();
+        return;
+      }
+      answer.readOnly = button.disabled = true;
+      bridge.postMessage({action: "submit", answer: answer.value});
+    });
+    window.renderImpulse = ({phase, draft, feedback}) => {
+      const locked = phase === "reviewing" || phase === "complete";
+      const rejected = phase === "rejected";
+      if (typeof draft === "string" && answer.value !== draft) answer.value = draft;
+      answer.readOnly = button.disabled = locked;
+      answer.setAttribute("aria-busy", String(phase === "reviewing"));
+      if (rejected) answer.setAttribute("aria-invalid", "true");
+      else answer.removeAttribute("aria-invalid");
+      setNotice(feedback || "", rejected || phase === "error");
+      if (!locked) answer.focus();
+    };
+    bridge.postMessage("ready");
+  </script>
+</body>
+</html>
