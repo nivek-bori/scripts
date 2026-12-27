@@ -19,7 +19,7 @@
   "scripts": {
     "build:helper": "mkdir -p .build assets && xcrun swiftc -O -module-cache-path .build/modules swift/*.swift -o assets/auto-manage-helper",
     "build": "npm run build:helper && ray build -e dist -o dist",
-    "install:local": "npm run build:helper && ray build -e dist",
+    "install:local": "npm run build:helper && ray build -e dist && node scripts/register-local.cjs",
     "dev": "npm run build:helper && ray develop"
   },
   "dependencies": {

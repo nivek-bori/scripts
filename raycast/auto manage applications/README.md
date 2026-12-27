@@ -9,12 +9,12 @@ From this directory, install dependencies and register the extension with Raycas
 
 ```bash
 npm install
-npm run dev
+npm run install:local
 ```
 
-- **Apply local updates** Run `npm run install:local` to rebuild the helper and install the extension into Raycast. `npm run build` only writes build artifacts to `dist/`; it does not update the installed extension.
-
-- Open **Auto Manage Applications** in Raycast. Its first launch installs the helper in `~/Library/Application Support/Auto Manage Applications/` and provisions a per-user LaunchAgent that starts immediately and at login. The support directory keeps its existing name so current installations and settings remain compatible. The monitor continues while the command is closed.
+- **Install or update locally** `npm run install:local` rebuilds the helper, builds into Raycast's installed extension directory, and explicitly requests persistent registration after the build. The build's `build-refresh` notification only updates an already registered extension. `npm run build` writes distribution artifacts to `dist/` in this project.
+- **Develop locally** Run `npm run dev`, wait for the build to succeed, then press Ctrl-C. The registration persists without a running development server. Keep this project directory at its registered path.
+- **Verify registration** The installer prints `Raycast registration requested` when macOS accepts the URL. Open **Auto Manage Applications** in Raycast to verify that the command is discoverable and launches. Its first launch installs the helper in `~/Library/Application Support/Auto Manage Applications/` and provisions a per-user LaunchAgent that starts immediately and at login. The support directory keeps its existing name so current installations and settings remain compatible. The monitor continues while the command is closed.
 - **Accessibility** Auto Minimize requests permission through macOS. Approve the installed helper in System Settings → Privacy & Security → Accessibility. A prompt does not itself imply approval; check the command's status after granting access. Replacing the helper may require granting permission again.
 - The installed helper supports `--accessibility-status` and `--request-accessibility`. Each prints `true` or `false` and exits successfully; the latter may show the macOS permission prompt. Running it without arguments starts the monitor.
 

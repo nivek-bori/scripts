@@ -1,13 +1,17 @@
 # Apply changes to the installed Raycast extension
 
 ## Confirmed cause
-`npm run build` uses `ray build -e dist -o dist`, which updates project artifacts only. Raycast's actual copy at ~/.config/raycast/extensions/auto-manage-applications still contained the old command title and popToRoot.
+
+`npm run build` uses `ray build -e dist -o dist` and writes project artifacts. `ray build -e dist` writes to Raycast's installed extension directory and sends `build-refresh`, which only updates an already registered extension. A successful build alone leaves a fresh checkout unregistered.
 
 ## Resolution
-Use `ray build -e dist` without an output override. The Raycast CLI writes to its installed extension directory and sends build-refresh to Raycast. This has been run successfully and the installed manifest and JavaScript now match the requested title and one-level navigation.
+
+`npm run install:local` builds the helper and installed extension, then requests persistent registration with the CLI's `build-success` notification. The notification identifies the extension by its manifest name and uses the absolute project root as `cwd`.
 
 ## Durable workflow
-Add `install:local` to package.json: `npm run build:helper && ray build -e dist`. Document it in README as the way to apply local changes to Raycast. Preserve the distributable build command.
+
+Run `npm run install:local` for a first install or to apply local updates. The supported development workflow also persists registration. Run `npm run dev`, wait for the build to succeed, then press Ctrl-C. Keep the registered project directory available at its original path. No ongoing development server is needed.
 
 ## Check
-Read package.json to confirm the script and ensure README distinguishes distribution output from local installation. Installed command title and generated navigation have already been checked; no extra runtime tests needed for this documentation/script change.
+
+Run `node --test tests/register-local.test.cjs` to check the notification arguments and failure propagation with a mocked subprocess. `Raycast registration requested` confirms macOS accepted the URL. Verify native discovery and launch by opening **Auto Manage Applications** in Raycast.
