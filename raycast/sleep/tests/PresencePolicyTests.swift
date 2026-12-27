@@ -6,6 +6,10 @@ private final class Fixture {
     var closed: Bool? = false
     var verifySetting = true
     var requestsSucceed = true
+    var displayRequestsSucceed = true
+    var displayRequests = 0
+    var closeLidOnPrevention = false
+    var preventionVerified = false
     var events: [String] = []
 
     var actions: PresenceActions {
@@ -13,13 +17,23 @@ private final class Fixture {
             ownsOverride: { self.owned },
             recordOwnership: { self.events.append("record"); self.owned = true },
             clearOwnership: { self.events.append("clear"); self.owned = false },
-            sleepDisabled: { self.disabled },
+            sleepDisabled: {
+                if self.owned && self.disabled == true { self.preventionVerified = true }
+                return self.disabled
+            },
             lidClosed: { self.closed },
             setSleepDisabled: {
                 self.events.append($0 ? "prevent" : "restore")
+                self.preventionVerified = false
+                if $0 && self.closeLidOnPrevention { self.closed = true }
                 if self.verifySetting { self.disabled = $0 }
             },
-            requestSleep: { self.events.append("sleep"); return self.requestsSucceed }
+            requestSleep: { self.events.append("sleep"); return self.requestsSucceed },
+            requestDisplaySleep: {
+                assert(self.owned && self.preventionVerified && self.closed == false)
+                self.displayRequests += 1
+                return self.displayRequestsSucceed
+            }
         )
     }
 }
@@ -49,12 +63,16 @@ private final class Fixture {
         let policy = PresencePolicy()
         let actions = fixture.actions
         policy.update(.phoneNotNearby, now: 0, actions: actions)
+        assert(fixture.displayRequests == 1)
         policy.update(.phoneNotNearby, now: 1, actions: actions)
+        policy.didWake()
+        policy.update(.phoneNotNearby, now: 1.5, actions: actions)
+        assert(fixture.displayRequests == 1)
         assert(fixture.events == ["record", "prevent"])
 
         let restarted = PresencePolicy()
         restarted.update(.phoneNotNearby, now: 2, actions: actions)
-        assert(fixture.events == ["record", "prevent"])
+        assert(fixture.events == ["record", "prevent"] && fixture.displayRequests == 1)
 
         fixture.closed = true
         fixture.verifySetting = false
@@ -104,13 +122,57 @@ private final class Fixture {
         assert(fixture.events == ["restore", "clear"])
 
         fixture.events.removeAll()
+        fixture.closed = false
         fixture.verifySetting = false
         restarted.update(.phoneNotNearby, now: 23, actions: actions)
         restarted.update(.phoneNotNearby, now: 27, actions: actions)
-        assert(fixture.events == ["record", "prevent"] && fixture.owned)
+        assert(fixture.events == ["record", "prevent"] && fixture.owned && fixture.displayRequests == 1)
         fixture.verifySetting = true
         restarted.update(.phoneNotNearby, now: 28, actions: actions)
         assert(fixture.events == ["record", "prevent", "record", "prevent"] && fixture.disabled == true)
+
+        assert(fixture.displayRequests == 2)
+
+        for lid: Bool? in [true, nil] {
+            let fixture = Fixture()
+            fixture.closed = lid
+            let policy = PresencePolicy()
+            policy.update(.phoneNotNearby, now: 0, actions: fixture.actions)
+            assert(fixture.owned && fixture.disabled == true && fixture.displayRequests == 0)
+            fixture.closed = false
+            policy.update(.phoneNotNearby, now: 1, actions: fixture.actions)
+            assert(fixture.displayRequests == 0)
+        }
+
+        let closingLid = Fixture()
+        closingLid.closeLidOnPrevention = true
+        PresencePolicy().update(.phoneNotNearby, now: 0, actions: closingLid.actions)
+        assert(closingLid.disabled == true && closingLid.displayRequests == 0)
+
+        let displayFailure = Fixture()
+        displayFailure.displayRequestsSucceed = false
+        let displayPolicy = PresencePolicy()
+        displayPolicy.update(.phoneNotNearby, now: 0, actions: displayFailure.actions)
+        assert(displayFailure.owned && displayFailure.disabled == true)
+        assert(displayFailure.displayRequests == 1 && displayPolicy.lastAction == "preventSleep")
+        assert(displayPolicy.lastError == PresenceError.displaySleepRequestFailed.localizedDescription)
+        displayFailure.displayRequestsSucceed = true
+        displayPolicy.update(.phoneNotNearby, now: 6, actions: displayFailure.actions)
+        assert(displayFailure.displayRequests == 1)
+        displayPolicy.update(.phoneNearby, now: 7, actions: displayFailure.actions)
+        assert(!displayFailure.owned && displayFailure.disabled == false && displayPolicy.lastError == nil)
+        displayPolicy.update(.phoneNotNearby, now: 8, actions: displayFailure.actions)
+        assert(displayFailure.displayRequests == 2)
+
+        for decision: PresenceDecision in [.paused, .manualOverride, .phoneNearby, .lowBattery, .batteryUnknown] {
+            let fixture = Fixture()
+            PresencePolicy().update(decision, now: 0, actions: fixture.actions)
+            assert(fixture.displayRequests == 0)
+        }
+        let unknownSetting = Fixture()
+        unknownSetting.disabled = nil
+        PresencePolicy().update(.phoneNotNearby, now: 0, actions: unknownSetting.actions)
+        assert(unknownSetting.displayRequests == 0)
 
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let deadlineFile = directory.appendingPathComponent("sleep-deadline")
