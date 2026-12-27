@@ -13,6 +13,7 @@ download() {
 }
 
 restore_spotx_backups() {
+    [[ -n "${apps_dir:-}" ]] || return 0
     local backup
     for backup in xpui.bak xpui.bak.info; do
         if [[ -f "$staging_dir/$backup" ]]; then
@@ -45,6 +46,7 @@ run_spicetify_setup() {
     fi
     spicetify_dir=${config_file%/*}
     extensions_dir="$spicetify_dir/Extensions"
+    marketplace_dir="$spicetify_dir/CustomApps/marketplace"
     theme_name=Text
     if [[ ! -d "$spicetify_dir/Themes/Text" && -d "$spicetify_dir/Themes/text" ]]; then
         theme_name=text
@@ -66,6 +68,15 @@ run_spicetify_setup() {
     download "$raw_github/spicetify/cli/main/Extensions/shuffle%2B.js" shuffle_plus.js
     download "$raw_github/ohitstom/spicetify-extensions/main/scannables/scannables.js" scannable.js
     download "$raw_github/yeahnangua/beautiful-lyrics-reborn/main/Extension/Builds/Release/beautiful-lyrics-reborn.mjs" beautiful-lyrics-reborn.mjs
+    download https://github.com/spicetify/marketplace/releases/latest/download/marketplace.zip marketplace.zip
+    unzip -q "$staging_dir/marketplace.zip" -d "$staging_dir/marketplace"
+    marketplace_source="$staging_dir/marketplace/marketplace-dist"
+    for asset in index.js extension.js manifest.json style.css; do
+        if [[ ! -f "$marketplace_source/$asset" || ! -s "$marketplace_source/$asset" ]]; then
+            printf 'Marketplace archive is missing a nonempty %s\n' "$asset" >&2
+            exit 1
+        fi
+    done
     for asset in color.ini user.css; do
         if [[ ! -s "$theme_dir/$asset" ]]; then
             download "$theme_url/$asset" "$asset"
@@ -94,7 +105,8 @@ run_spicetify_setup() {
         fi
     fi
 
-    mkdir -p -- "$extensions_dir" "$theme_dir"
+    mkdir -p -- "$extensions_dir" "$theme_dir" "$marketplace_dir"
+    cp -R -- "$marketplace_source/." "$marketplace_dir/"
     for extension in "${extensions[@]}"; do
         mv -f -- "$staging_dir/$extension" "$extensions_dir/$extension"
     done
@@ -106,6 +118,7 @@ run_spicetify_setup() {
 
     printf 'Applying Spicetify…\n'
     spicetify config spotify_path "$spotify_path" current_theme "$theme_name" color_scheme Spotify \
+        custom_apps marketplace \
         extensions beautiful_lyrics.mjs- \
         extensions "${extensions[0]}" extensions "${extensions[1]}" extensions "${extensions[2]}"
 
