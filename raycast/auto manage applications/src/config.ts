@@ -62,12 +62,13 @@ export function intervalChoices(current: number): number[] {
 }
 
 export function formatSummary(settings: ResolvedAppSettings): string {
+  const labels = { minimize: "Minimize", quit: "Quit", open: "Open", maximize: "Maximize" };
   const enabled: string[] = [];
   for (const rule of ["minimize", "quit", "open"] as const) {
-    if (settings[rule].enabled) enabled.push(`${rule} ${settings[rule].minutes}min`);
+    if (settings[rule].enabled) enabled.push(`${labels[rule]} ${settings[rule].minutes} min`);
   }
-  if (settings.maximize.enabled) enabled.push("maximize");
-  return enabled.length ? enabled.join(", ") : "";
+  if (settings.maximize.enabled) enabled.push(labels.maximize);
+  return enabled.join(" · ");
 }
 
 export function isValidDuration(value: unknown): value is number {
