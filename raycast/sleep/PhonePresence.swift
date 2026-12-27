@@ -141,8 +141,6 @@ private func probeBluetooth(address: String) -> (PhoneSensorStatus, String) {
     guard let device = IOBluetoothDevice(addressString: address) else {
         return (.unknown, "Bluetooth address unavailable")
     }
-    let previous: Date? = device.lastNameUpdate
-    let started = Date()
     let result = device.remoteNameRequest(nil, withPageTimeout: 3200)
     if result == kBluetoothHCIErrorPageTimeout || result == kBluetoothHCIErrorConnectionTimeout || result == kIOReturnTimeout {
         return (.absent, "Bluetooth name request timed out")
@@ -150,12 +148,7 @@ private func probeBluetooth(address: String) -> (PhoneSensorStatus, String) {
     guard result == kIOReturnSuccess else {
         return (.unknown, "Bluetooth name request failed (\(result))")
     }
-    guard let updated = device.lastNameUpdate,
-          updated != previous, updated >= started.addingTimeInterval(-1),
-          updated <= Date().addingTimeInterval(1) else {
-        return (.unknown, "Bluetooth name timestamp did not refresh")
-    }
-    return (.nearby, "Fresh Bluetooth name reply")
+    return (.nearby, "Bluetooth remote name request completed")
 }
 
 private struct WiFiIPv4 {
