@@ -1,0 +1,33 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "auto-manage-applications",
+  "title": "Auto Manage Application",
+  "description": "Automatically quit, minimize, or hidden-launch applications after they have been absent for a chosen interval.",
+  "icon": "auto-manage-applications.png",
+  "author": "nivek_bori",
+  "platforms": ["macOS"],
+  "categories": ["Productivity"],
+  "private": true,
+  "commands": [
+    {
+      "name": "manage-applications",
+      "title": "Auto Manage Applications",
+      "description": "Choose which applications to quit, minimize, or hidden-launch after absence.",
+      "mode": "view"
+    }
+  ],
+  "scripts": {
+    "build:helper": "mkdir -p .build assets && xcrun swiftc -O -module-cache-path .build/modules swift/*.swift -o assets/auto-manage-helper",
+    "build": "npm run build:helper && ray build -e dist -o dist",
+    "install:local": "npm run build:helper && ray build -e dist",
+    "dev": "npm run build:helper && ray develop"
+  },
+  "dependencies": {
+    "@raycast/api": "2.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.17",
+    "@types/react": "19.0.10",
+    "typescript": "5.9.3"
+  }
+}

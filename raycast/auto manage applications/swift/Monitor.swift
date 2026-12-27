@@ -1,0 +1,187 @@
+import AppKit
+import ApplicationServices
+import Foundation
+
+final class Monitor {
+    private let workspace = NSWorkspace.shared
+    private let configPath = NSHomeDirectory() + "/Library/Application Support/Auto Manage Applications/config.json"
+    private var engine = TimingEngine()
+    private var openEngine = OpenTimingEngine()
+    private var pendingOpens: Set<String> = []
+    private var stamp: FileStamp?
+    private var invalidReported = false
+    private var loggedFailures: Set<ProcessIdentity> = []
+    private var observers: [NSObjectProtocol] = []
+    private var timer: Timer?
+    private var sleeping = false
+
+    func start() {
+        let center = workspace.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
+            if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+               let identity = Self.identity(app) {
+                self?.engine.activated(identity)
+                self?.loggedFailures.remove(identity)
+            }
+            self?.tick()
+        })
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.tick() })
+        }
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.sleeping = true
+            self?.engine.reset()
+            self?.openEngine.reset()
+            self?.loggedFailures.removeAll()
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.sleeping = false
+            self?.engine.reset()
+            self?.openEngine.reset()
+            self?.loggedFailures.removeAll()
+            self?.tick()
+        })
+        tick()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+    }
+
+    private static func identity(_ app: NSRunningApplication) -> ProcessIdentity? {
+        guard let launched = app.launchDate, app.processIdentifier > 0, !app.isTerminated else { return nil }
+        return ProcessIdentity(pid: app.processIdentifier, launchedAt: launched.timeIntervalSince1970)
+    }
+
+    private func log(_ message: String) {
+        if let data = ("Auto Manage Application: " + message + "\n").data(using: .utf8) {
+            try? FileHandle.standardError.write(contentsOf: data)
+        }
+    }
+
+    private func currentConfiguration() -> (Configuration, FileStamp)? {
+        switch readConfiguration(at: configPath) {
+        case .unavailable:
+            engine.reset()
+            openEngine.reset()
+            stamp = nil
+            invalidReported = false
+            return nil
+        case .invalid:
+            engine.reset()
+            openEngine.reset()
+            stamp = nil
+            if !invalidReported { log("Configuration is invalid or changing; actions are paused.") }
+            invalidReported = true
+            return nil
+        case let .valid(configuration, currentStamp):
+            invalidReported = false
+            if stamp != currentStamp {
+                loggedFailures.removeAll()
+                stamp = currentStamp
+            }
+            return (configuration, currentStamp)
+        }
+    }
+
+    private func tick() {
+        guard !sleeping else { return }
+        guard let (configuration, tickStamp) = currentConfiguration() else { return }
+        let running = workspace.runningApplications
+        let processes = running.compactMap { app -> ManagedProcess? in
+            guard let identity = Self.identity(app), let bundleID = app.bundleIdentifier else { return nil }
+            return ManagedProcess(identity: identity, bundleID: bundleID)
+        }
+        let live = Set(processes.map(\.identity))
+        loggedFailures.formIntersection(live)
+        let now = ProcessInfo.processInfo.systemUptime
+        engine.synchronize(processes: processes, settings: configuration.apps,
+                           frontmostPID: workspace.frontmostApplication?.processIdentifier, now: now)
+        openEngine.synchronize(running: Set(running.filter { !$0.isTerminated }.compactMap(\.bundleIdentifier)),
+                               settings: configuration.apps, now: now)
+        for action in openEngine.dueActions(now: now) {
+            openApplication(action, stamp: tickStamp)
+        }
+        for action in engine.dueActions(now: now) {
+            guard stillEligible(action, stamp: tickStamp) else { continue }
+            let succeeded = perform(action, stamp: tickStamp)
+            engine.record(action, succeeded: succeeded || action.settings.mode == .quit,
+                          now: ProcessInfo.processInfo.systemUptime)
+            if succeeded {
+                loggedFailures.remove(action.identity)
+            } else if loggedFailures.insert(action.identity).inserted {
+                let suffix = action.settings.mode == .minimize ? "; will retry while it remains inactive." : "."
+                log("Could not \(action.settings.mode.rawValue) \(action.bundleID)\(suffix)")
+            }
+        }
+    }
+
+    private func openApplication(_ action: DueOpen, stamp expectedStamp: FileStamp) {
+        guard !sleeping, !pendingOpens.contains(action.bundleID),
+              let (configuration, currentStamp) = currentConfiguration(), currentStamp == expectedStamp,
+              configuration.apps[action.bundleID] == action.settings,
+              openEngine.dueActions(now: ProcessInfo.processInfo.systemUptime).contains(action),
+              !workspace.runningApplications.contains(where: { !$0.isTerminated && $0.bundleIdentifier == action.bundleID }) else { return }
+        openEngine.recordAttempt(action, now: ProcessInfo.processInfo.systemUptime)
+        guard let url = workspace.urlForApplication(withBundleIdentifier: action.bundleID) else {
+            log("Could not find \(action.bundleID) for Auto Open; will retry after its interval.")
+            return
+        }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = false
+        options.hides = true
+        options.hidesOthers = false
+        options.addsToRecentItems = false
+        options.promptsUserIfNeeded = false
+        options.createsNewApplicationInstance = false
+        // Cocoa apps interpret this launch hint as a request not to create an untitled window.
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass),
+                                           eventID: AEEventID(kAEOpenApplication), targetDescriptor: nil,
+                                           returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        event.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: AEKeyword(keyAELaunchedAsLogInItem))
+        options.appleEvent = event
+        pendingOpens.insert(action.bundleID)
+        workspace.openApplication(at: url, configuration: options) { [weak self] _, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pendingOpens.remove(action.bundleID)
+                if let error { self.log("Could not open \(action.bundleID): \(error.localizedDescription)") }
+                // Rate-limit from completion too, including launches that fail slowly.
+                self.openEngine.recordAttempt(action, now: ProcessInfo.processInfo.systemUptime)
+            }
+        }
+    }
+
+    private func stillEligible(_ action: DueAction, stamp expectedStamp: FileStamp) -> Bool {
+        guard let (configuration, currentStamp) = currentConfiguration(), currentStamp == expectedStamp,
+              configuration.apps[action.bundleID] == action.settings,
+              engine.dueActions(now: ProcessInfo.processInfo.systemUptime).contains(action),
+              let frontmost = workspace.frontmostApplication,
+              frontmost.processIdentifier != action.identity.pid,
+              let app = NSRunningApplication(processIdentifier: action.identity.pid),
+              Self.identity(app) == action.identity, app.bundleIdentifier == action.bundleID else { return false }
+        return true
+    }
+
+    private func perform(_ action: DueAction, stamp: FileStamp) -> Bool {
+        guard stillEligible(action, stamp: stamp) else { return false }
+        switch action.settings.mode {
+        case .quit:
+            guard let app = NSRunningApplication(processIdentifier: action.identity.pid) else { return false }
+            return app.terminate()
+        case .minimize:
+            guard AXIsProcessTrusted() else { return false }
+            let application = AXUIElementCreateApplication(action.identity.pid)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) == .success,
+                  let windows = value as? [AXUIElement] else { return false }
+            var succeeded = true
+            for window in windows {
+                guard stillEligible(action, stamp: stamp) else { return false }
+                if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) != .success {
+                    succeeded = false
+                }
+            }
+            return succeeded
+        case .none, .open:
+            return false
+        }
+    }
+}
