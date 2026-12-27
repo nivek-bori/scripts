@@ -17,26 +17,18 @@ with_spotify_lock() (
 )
 
 run_spotx() (
-    if [[ $# -gt 1 ]]; then
-        printf 'Usage: %s [--interactive]\n' "${0##*/}" >&2
-        exit 2
-    fi
     case "${1:-}" in
-        '')
+        --interactive)
+            spotx_options=(--interactive)
+            ;;
+        *)
             macos_version=$(sw_vers -productVersion)
             if (( ${macos_version%%.*} < 13 )); then
                 printf 'Automatic Spotify installation requires macOS 13 or later.\n' >&2
                 exit 1
             fi
             # Match the preset choices independently of SpotX's prompt order.
-            spotx_options=(--installmac --noninteractive --clearcache --devmode --hide)
-            ;;
-        --interactive)
-            spotx_options=(--interactive)
-            ;;
-        *)
-            printf 'Usage: %s [--interactive]\n' "${0##*/}" >&2
-            exit 2
+            spotx_options=(--installmac --noninteractive --clearcache --devmode --hide "$@")
             ;;
     esac
 
@@ -60,5 +52,13 @@ run_spotx() (
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-    with_spotify_lock run_spotx "$@"
+    if [[ $# -gt 1 || ( -n "${1:-}" && "$1" != --interactive ) ]]; then
+        printf 'Usage: %s [--interactive]\n' "${0##*/}" >&2
+        exit 2
+    fi
+    if [[ -n "${1:-}" ]]; then
+        with_spotify_lock run_spotx "$1"
+    else
+        with_spotify_lock run_spotx
+    fi
 fi
