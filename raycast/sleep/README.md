@@ -35,6 +35,12 @@ Here `DIRECTORY` is `~/Library/Application Support/Raycast Lid Sleep` expanded t
 
 Manual Raycast **Prevent Sleep** and **Allow Sleep** pause the automatic rule after their requested change succeeds. Re-enable the automatic rule explicitly to resume it. Existing manual deadlines retain their behavior.
 
+**Prevent Sleep** requires the installed watcher and permission to change `pmset -a disablesleep`; timed sessions require passwordless permission for both `0` and `1`. **Feign Sleep** requires a positive duration, sleeps the display, and prevents idle system sleep without requiring the watcher. Switching from Prevent Sleep to Feign Sleep restores normal system sleep policy, which may require administrator permission; Feign Sleep does not prevent lid-triggered sleep.
+
+These commands share one timer: a successful replacement stops the previous timer, and **Allow Sleep** cancels either mode. A failed replacement retains the previous PID and deadline and attempts to restore the previous power setting; a failed restoration is reported explicitly. Background startup is checked before replacement, but a later process crash cannot be prevented. Timers started by older, untracked versions of Feign Sleep cannot be recovered automatically.
+
+Run the mocked lifecycle tests with `node --test raycast/sleep/tests/timer-lifecycle.test.cjs` from the repository root. The tests replace power commands and signals and use temporary session files and the system file lock; they do not change live power settings.
+
 ## Recovery and boundaries
 
 The controller shares `sleep-deadline.lock` with manual commands. It records ownership before setting the global sleep override and restores only its owned setting when disabled or terminated. LaunchAgent KeepAlive restarts ordinary crashes, and restart recovery reconciles ownership.
