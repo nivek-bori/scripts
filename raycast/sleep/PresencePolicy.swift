@@ -21,15 +21,17 @@ struct PresenceActions {
     let lidClosed: () -> Bool?
     let setSleepDisabled: (Bool) throws -> Void
     let requestSleep: () -> Bool
+    let requestDisplaySleep: () -> Bool
 }
 
 enum PresenceError: LocalizedError {
-    case settingUnverified(Bool), sleepRequestFailed, pmsetFailed(Int32)
+    case settingUnverified(Bool), sleepRequestFailed, displaySleepRequestFailed, pmsetFailed(Int32)
 
     var errorDescription: String? {
         switch self {
         case .settingUnverified(let disabled): return "Could not verify SleepDisabled=\(disabled ? 1 : 0)."
         case .sleepRequestFailed: return "macOS did not accept the sleep request."
+        case .displaySleepRequestFailed: return "macOS did not accept the display sleep request."
         case .pmsetFailed(let status): return "sudo pmset exited with status \(status)."
         }
     }
@@ -70,10 +72,13 @@ final class PresencePolicy {
         recovering = false
 
         if decision == .phoneNotNearby, let disabled = actions.sleepDisabled(), !disabled {
-            _ = perform(.preventSleep, now: now) {
+            let preventionStarted = perform(.preventSleep, now: now) {
                 try actions.recordOwnership()
                 try actions.setSleepDisabled(true)
                 guard actions.sleepDisabled() == true else { throw PresenceError.settingUnverified(true) }
+            }
+            if preventionStarted, actions.lidClosed() == false, !actions.requestDisplaySleep() {
+                lastError = PresenceError.displaySleepRequestFailed.localizedDescription
             }
         } else if decision.allowsSleep, !sleepRequested, actions.sleepDisabled() == false,
                   actions.lidClosed() == true {
