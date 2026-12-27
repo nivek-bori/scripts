@@ -309,6 +309,35 @@ private final class LidWatcher {
     }
 }
 
+if CommandLine.arguments.dropFirst().first == "--bluetooth-check" {
+    guard CommandLine.arguments.count == 2 else {
+        fputs("Usage: lid-watcher --bluetooth-check\n", stderr)
+        exit(64)
+    }
+    var result: BluetoothConnectionCheck.Result?
+    let check = BluetoothConnectionCheck { result = $0 }
+    let port = Port()
+    RunLoop.main.add(port, forMode: .default)
+    check.start()
+    withExtendedLifetime(check) {
+        while result == nil {
+            _ = RunLoop.main.run(mode: .default, before: .distantFuture)
+        }
+        if let result {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = .sortedKeys
+            do {
+                print(String(decoding: try encoder.encode(result), as: UTF8.self))
+            } catch {
+                fputs("\(error.localizedDescription)\n", stderr)
+                exit(74)
+            }
+        }
+        exit(0)
+    }
+}
+
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--deadline-after",
    let duration = Int(CommandLine.arguments[2]), duration > 0 {
     print(Date().timeIntervalSince1970 + Double(duration))
