@@ -64,10 +64,10 @@ export function intervalChoices(current: number): number[] {
 export function formatSummary(settings: ResolvedAppSettings): string {
   const labels = { minimize: "Minimize", quit: "Quit", open: "Open", maximize: "Maximize" };
   const enabled: string[] = [];
+  if (settings.maximize.enabled) enabled.push(labels.maximize);
   for (const rule of ["minimize", "quit", "open"] as const) {
     if (settings[rule].enabled) enabled.push(`${labels[rule]} ${settings[rule].minutes} min`);
   }
-  if (settings.maximize.enabled) enabled.push(labels.maximize);
   return enabled.join(" · ");
 }
 

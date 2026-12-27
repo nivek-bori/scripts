@@ -81,10 +81,10 @@ test("Quit and Open toggles complement one another and retain independent interv
   const initial = { ...explicit, maximize: { enabled: true } };
   let settings = initial;
   for (const [toggle, quit, open, summary] of [
-    ["quit", false, true, "Minimize 5 min · Open 7.5 min · Maximize"],
-    ["quit", true, false, "Minimize 5 min · Quit 30 min · Maximize"],
-    ["open", false, true, "Minimize 5 min · Open 7.5 min · Maximize"],
-    ["open", true, false, "Minimize 5 min · Quit 30 min · Maximize"],
+    ["quit", false, true, "Maximize · Minimize 5 min · Open 7.5 min"],
+    ["quit", true, false, "Maximize · Minimize 5 min · Quit 30 min"],
+    ["open", false, true, "Maximize · Minimize 5 min · Open 7.5 min"],
+    ["open", true, false, "Maximize · Minimize 5 min · Quit 30 min"],
   ]) {
     settings = config.toggleRule(settings, toggle);
     assert.deepEqual(settings, { quit: rule(quit, 30), minimize: rule(true, 5), open: rule(open, 7.5), maximize: { enabled: true } });

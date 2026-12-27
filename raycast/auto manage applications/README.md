@@ -20,7 +20,7 @@ npm run install:local
 
 ## Raycast controls
 
-- **Enter on an app** Opens Auto Quit, Auto Minimize, Auto Open, and Auto Maximize in that order. The application list summarizes enabled rules, for example `Minimize 5 min · Quit 30 min · Maximize`.
+- **Enter on an app** Opens Auto Quit, Auto Minimize, Auto Open, and Auto Maximize in that order. The application list summarizes enabled rules, for example `Maximize · Minimize 5 min · Quit 30 min`.
 - **Enter on a rule** Toggles it in place. Enabled timed rules show their interval and enabled Auto Maximize shows a checkmark. Each timed rule retains its last saved interval while disabled.
 - **Quit and Open** Toggling either sets the other to the opposite state. Turning Quit off enables Open, and turning Open off enables Quit. Both may start disabled in the configuration. Once either is toggled, exactly one stays enabled through these controls.
 - **Cmd+Enter on a timed rule** Opens **Change Interval**, even while that rule is disabled. Choose 1–15 whole minutes or keep the current value if it falls outside those choices. A successful save returns to the rule list. The default for each timed rule is 15 minutes.
