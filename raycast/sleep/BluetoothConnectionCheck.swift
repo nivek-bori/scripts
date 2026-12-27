@@ -12,8 +12,12 @@ final class BluetoothConnectionCheck: NSObject {
     }
 
     enum Outcome: String, Encodable {
-        case permissionUnavailable, deviceUnavailable, unpaired, alreadyConnected
+        case permissionUnavailable, deviceUnavailable, unpaired, alreadyConnected, notConnected
         case requestRejected, callbackFailure, unconfirmed, connected, timeout
+    }
+
+    enum Mode {
+        case readOnly, attemptConnection
     }
 
     struct Result: Encodable {
@@ -35,6 +39,7 @@ final class BluetoothConnectionCheck: NSObject {
 
     private let startedAt = Date()
     private let started = ContinuousClock.now
+    private let mode: Mode
     private let timeout: DispatchTimeInterval
     private let report: (Result) -> Void
     private var device: Device?
@@ -45,7 +50,8 @@ final class BluetoothConnectionCheck: NSObject {
     private var watchdog: DispatchWorkItem?
     private var finished = false
 
-    init(timeout: DispatchTimeInterval = .seconds(25), report: @escaping (Result) -> Void) {
+    init(mode: Mode, timeout: DispatchTimeInterval = .seconds(25), report: @escaping (Result) -> Void) {
+        self.mode = mode
         self.timeout = timeout
         self.report = report
     }
@@ -70,6 +76,7 @@ final class BluetoothConnectionCheck: NSObject {
         initiallyConnected = device.isConnected()
         guard paired == true else { return finish(.unpaired) }
         guard initiallyConnected == false else { return finish(.alreadyConnected) }
+        guard mode == .attemptConnection else { return finish(.notConnected) }
 
         let deadline = DispatchTime.now() + timeout
         let watchdog = DispatchWorkItem { [weak self] in self?.finish(.timeout) }

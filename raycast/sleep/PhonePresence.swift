@@ -113,6 +113,7 @@ final class PhonePresence: @unchecked Sendable {
         let observeBluetooth: (@escaping (CBManagerState) -> Void) -> AnyObject?
         let bluetoothAuthorization: () -> CBManagerAuthorization
         let bluetoothPoweredOn: () -> Bool
+        let bluetoothConnected: () -> Bool
         let makeBluetoothInquiry: (@escaping (BluetoothInquiry, BluetoothInquiryEvent) -> Void) -> BluetoothInquiry
         let probeWiFi: () -> ProbeResult
         var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
@@ -144,6 +145,9 @@ final class PhonePresence: @unchecked Sendable {
             },
             bluetoothAuthorization: { CBManager.authorization },
             bluetoothPoweredOn: { IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON },
+            bluetoothConnected: {
+                IOBluetoothDevice(addressString: Self.normalizedAddress(bluetoothAddress))?.isConnected() == true
+            },
             makeBluetoothInquiry: { ClassicBluetoothInquiry(report: $0) },
             probeWiFi: { probeWiFi(hostname: hostname) }
         ))
@@ -261,6 +265,7 @@ final class PhonePresence: @unchecked Sendable {
     func snapshot() -> PhonePresenceSnapshot {
         let epoch = lock.withLock { bluetoothEpoch }
         let hardwareIssue = bluetoothHardwareIssue()
+        let connected = hardwareIssue == nil && hardware.bluetoothConnected()
         let now = hardware.now()
         var canceled: PendingInquiry?
         lock.lock()
@@ -286,6 +291,9 @@ final class PhonePresence: @unchecked Sendable {
         } else if let issue = bluetoothIssue(hardwareIssue: hardwareIssue) {
             canceled = invalidateBluetooth()
             bluetooth = PhoneSensorSnapshot(status: .unknown, detail: issue, ageSeconds: nil)
+        } else if connected {
+            canceled = invalidateBluetooth()
+            bluetooth = PhoneSensorSnapshot(status: .nearby, detail: "Bluetooth connection active", ageSeconds: 0)
         } else {
             bluetooth = read(.bluetooth)
         }
@@ -307,10 +315,12 @@ final class PhonePresence: @unchecked Sendable {
     }
 
     private func startInquiry(generation currentGeneration: Int) {
+        let sampledEpoch = lock.withLock { bluetoothEpoch }
         let hardwareIssue = bluetoothHardwareIssue()
+        let connected = hardwareIssue == nil && hardware.bluetoothConnected()
         let (epoch, canceled) = lock.withLock { () -> (Int?, PendingInquiry?) in
-            guard generation == currentGeneration else { return (nil, nil) }
-            guard bluetoothIssue(hardwareIssue: hardwareIssue) == nil else {
+            guard generation == currentGeneration, bluetoothEpoch == sampledEpoch else { return (nil, nil) }
+            guard bluetoothIssue(hardwareIssue: hardwareIssue) == nil, !connected else {
                 return (nil, invalidateBluetooth())
             }
             return (pendingInquiry == nil ? bluetoothEpoch : nil, nil)

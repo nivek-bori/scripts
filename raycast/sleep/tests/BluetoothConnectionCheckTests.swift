@@ -8,8 +8,9 @@ private final class Fixture {
     var submissions = 0
     var results: [BluetoothConnectionCheck.Result] = []
 
-    func check(timeout: DispatchTimeInterval = .seconds(25)) -> BluetoothConnectionCheck {
-        BluetoothConnectionCheck(timeout: timeout) { self.results.append($0) }
+    func check(mode: BluetoothConnectionCheck.Mode = .attemptConnection,
+               timeout: DispatchTimeInterval = .seconds(25)) -> BluetoothConnectionCheck {
+        BluetoothConnectionCheck(mode: mode, timeout: timeout) { self.results.append($0) }
     }
 
     var device: BluetoothConnectionCheck.Device {
@@ -41,6 +42,20 @@ private final class Fixture {
         ])
         precondition(noAttempt.results.allSatisfy { !$0.attempted && !$0.callbackVerified })
         precondition(noAttempt.results.last?.connectionLeftInPlace == true)
+
+        let readOnly = Fixture()
+        let status = readOnly.check(mode: .readOnly, timeout: .milliseconds(0))
+        status.start(authorized: true) { readOnly.device }
+        readOnly.connected = true
+        status.receive(address: address, status: kIOReturnSuccess)
+        readOnly.check(mode: .readOnly).start(authorized: true) { readOnly.device }
+        precondition(readOnly.submissions == 0)
+        precondition(readOnly.results.map(\.result) == [.notConnected, .alreadyConnected])
+        precondition(readOnly.results.map(\.initiallyConnected) == [false, true])
+        precondition(readOnly.results.map(\.finallyConnected) == [false, true])
+        precondition(readOnly.results.allSatisfy {
+            !$0.attempted && $0.submissionCode == nil && !$0.requestMayStillBePending
+        })
 
         let confirmed = Fixture()
         let check = confirmed.check()

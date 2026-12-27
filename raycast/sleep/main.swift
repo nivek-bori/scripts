@@ -309,13 +309,16 @@ private final class LidWatcher {
     }
 }
 
-if CommandLine.arguments.dropFirst().first == "--bluetooth-check" {
+if let command = CommandLine.arguments.dropFirst().first,
+   command == "--bluetooth-status" || command == "--bluetooth-check" {
     guard CommandLine.arguments.count == 2 else {
-        fputs("Usage: lid-watcher --bluetooth-check\n", stderr)
+        fputs("Usage: lid-watcher \(command)\n", stderr)
         exit(64)
     }
     var result: BluetoothConnectionCheck.Result?
-    let check = BluetoothConnectionCheck { result = $0 }
+    let check = BluetoothConnectionCheck(mode: command == "--bluetooth-status" ? .readOnly : .attemptConnection) {
+        result = $0
+    }
     let port = Port()
     RunLoop.main.add(port, forMode: .default)
     check.start()

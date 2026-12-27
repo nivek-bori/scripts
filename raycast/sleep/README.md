@@ -5,13 +5,23 @@ With the lid closed, request system sleep when the iPhone is nearby, or when the
 Nearby means a fresh positive from either sensor:
 
 - Wi-Fi: resolve the confirmed phone `nb.local`, require an on-link address on the Mac's Wi-Fi interface, and make a bounded TCP connection to the phone's existing port 62078. This verifies same-LAN reachability, not independently identical SSIDs. It does not read phone contents.
-- Bluetooth: run a short Classic Bluetooth inquiry and accept a fresh discovery callback for the confirmed phone address `A8:BB:56:2F:C7:CF`. A locked or non-discoverable iPhone may go undetected, so an inquiry without a matching callback reports unknown. Radio state, permission, and controller power gate discovery, and detected state changes discard previous Bluetooth results. A fresh Wi-Fi result can still establish presence when Bluetooth is unavailable.
+- Bluetooth: read the current Classic Bluetooth connection state for the confirmed phone address `A8:BB:56:2F:C7:CF`. An active connection establishes presence only while it is reported connected. When disconnected, run a short inquiry and accept a fresh discovery callback for that address. A locked or non-discoverable iPhone may go undetected, so an inquiry without a matching callback reports unknown. Radio state, permission, and controller power gate Bluetooth presence, and detected state changes discard previous Bluetooth results. A fresh Wi-Fi result can still establish presence when Bluetooth is unavailable.
 
-Checks run every 10 seconds. A successful observation expires after 30 seconds. Unknown or unavailable presence is not positive presence; the 20% battery cutoff still applies. An already-sleeping Mac does not continuously detect phone departure or automatically wake for this policy.
+On this Mac, launch the read-only Bluetooth status diagnostic through LaunchServices so it uses the app's Bluetooth permission:
+
+```bash
+/usr/bin/open -n -W --stdout "<result-file>" "<Phone Sleep.app path>" --args --bluetooth-status
+```
+
+Replace both placeholders with actual paths. `--bluetooth-status` reports the existing connection. `--bluetooth-check` can make one connection attempt for a paired, disconnected phone.
+
+The watcher reads the current connection on each refresh, typically every half second. Wi-Fi and Bluetooth inquiry probes run every 10 seconds when available, and their observations expire after 30 seconds. Unknown or unavailable presence is not positive presence; the 20% battery cutoff still applies. An already-sleeping Mac does not continuously detect phone departure or automatically wake for this policy.
 
 ## Install and control
 
 `bash install.sh` builds and installs the native watcher as `Phone Sleep.app` in `~/Library/Application Support/Raycast Lid Sleep`. It uses the existing `com.nivekbori.raycast.lid-sleep` LaunchAgent, existing brightness restoration, existing manual timer, and existing exact passwordless permissions for `pmset -a disablesleep 0` and `1`. It does not install new sudo permissions or require Amphetamine or Hammerspoon.
+
+The LaunchAgent starts the app through LaunchServices to use its Bluetooth permission. It waits for the app to exit and restarts it if needed. Unloading the LaunchAgent stops the launcher. When replacing the app, the installer also asks the watcher to shut down normally and stops the installation if the watcher remains after five seconds.
 
 The executable remains accessible at `~/Library/Application Support/Raycast Lid Sleep/lid-watcher`.
 

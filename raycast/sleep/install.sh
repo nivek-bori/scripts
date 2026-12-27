@@ -42,8 +42,11 @@ plist="$work_dir/$label.plist"
 /usr/bin/plutil -create xml1 "$plist"
 /usr/bin/plutil -insert Label -string "$label" "$plist"
 /usr/bin/plutil -insert ProgramArguments -array "$plist"
-/usr/bin/plutil -insert ProgramArguments.0 -string "$app_dir/Phone Sleep.app/Contents/MacOS/lid-watcher" "$plist"
-/usr/bin/plutil -insert ProgramArguments.1 -string "$app_dir/restore-brightness.json" "$plist"
+/usr/bin/plutil -insert ProgramArguments.0 -string /usr/bin/open "$plist"
+/usr/bin/plutil -insert ProgramArguments.1 -string -W "$plist"
+/usr/bin/plutil -insert ProgramArguments.2 -string "$app_dir/Phone Sleep.app" "$plist"
+/usr/bin/plutil -insert ProgramArguments.3 -string --args "$plist"
+/usr/bin/plutil -insert ProgramArguments.4 -string "$app_dir/restore-brightness.json" "$plist"
 /usr/bin/plutil -insert LimitLoadToSessionType -string Aqua "$plist"
 /usr/bin/plutil -insert KeepAlive -bool true "$plist"
 /usr/bin/plutil -insert Umask -integer 63 "$plist"
@@ -65,6 +68,43 @@ fi
 if /bin/launchctl print "$service" >/dev/null 2>&1; then
   /bin/launchctl bootout "$service"
 fi
+/usr/bin/python3 - "$app_dir/Phone Sleep.app/Contents/MacOS/lid-watcher" <<'PY'
+import os
+import signal
+import subprocess
+import sys
+import time
+
+executable = sys.argv[1]
+uid = str(os.getuid())
+
+
+def watcher_pids():
+    listing = subprocess.check_output(
+        ["/bin/ps", "-ww", "-U", uid, "-o", "pid=,comm="], text=True
+    )
+    pids = set()
+    for row in listing.splitlines():
+        fields = row.split(maxsplit=1)
+        if len(fields) == 2 and fields[1] == executable:
+            pids.add(int(fields[0]))
+    return pids
+
+
+for pid in watcher_pids():
+    if pid in watcher_pids():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+deadline = time.monotonic() + 5
+while watcher_pids():
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        sys.exit("Phone Sleep is still running. Installation stopped before replacing the app.")
+    time.sleep(min(0.1, remaining))
+PY
 /usr/bin/ditto "$bundle" "$app_dir/Phone Sleep.app"
 /bin/ln -sfn "$app_dir/Phone Sleep.app/Contents/MacOS/lid-watcher" "$app_dir/lid-watcher"
 /usr/bin/install -m 600 "$plist" "$agent_plist"

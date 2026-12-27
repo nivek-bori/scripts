@@ -34,6 +34,8 @@ private final class FakeInquiry: BluetoothInquiry {
 private final class FakeHardware {
     var authorization: CBManagerAuthorization = .allowedAlways
     var hostOn = true
+    var connected = false
+    var onConnectionRead: (() -> Void)?
     var startResult: IOReturn = kIOReturnSuccess
     private let clockLock = NSLock()
     private var clock = ContinuousClock.now
@@ -45,6 +47,10 @@ private final class FakeHardware {
             observeBluetooth: { self.observers.append($0); return NSObject() },
             bluetoothAuthorization: { self.authorization },
             bluetoothPoweredOn: { self.hostOn },
+            bluetoothConnected: {
+                self.onConnectionRead?()
+                return self.connected
+            },
             makeBluetoothInquiry: { report in
                 let inquiry = FakeInquiry(startResult: self.startResult, report: report)
                 self.inquiries.append(inquiry)
@@ -83,6 +89,7 @@ private func waitFor(_ condition: () -> Bool, timeout: Double = 3, file: StaticS
         callbackIdentityAndCompletion()
         watchdog()
         radioTransitions()
+        liveConnection()
         unsuccessfulRefresh()
         print("Phone presence tests passed")
     }
@@ -196,6 +203,59 @@ private func waitFor(_ condition: () -> Bool, timeout: Double = 3, file: StaticS
         precondition(monitor.snapshot().bluetooth.status == .unknown)
         afterStop.emit(.found(targetAddress))
         precondition(monitor.snapshot().bluetooth.status == .nearby)
+    }
+
+    private static func liveConnection() {
+        let fake = FakeHardware()
+        let monitor = fake.monitor()
+        fake.connected = true
+        monitor.start()
+        defer { monitor.stop() }
+        waitFor { fake.observers.count == 1 && monitor.snapshot().wifi.status == .nearby }
+        let update = fake.observers[0]
+        update(.poweredOn)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let live = monitor.snapshot().bluetooth
+        precondition(live.status == .nearby && live.ageSeconds == 0 && live.detail == "Bluetooth connection active")
+        precondition(fake.inquiries.isEmpty)
+
+        fake.authorization = .denied
+        precondition(monitor.snapshot().bluetooth.detail.contains("permission denied"))
+        fake.authorization = .allowedAlways
+        fake.hostOn = false
+        precondition(monitor.snapshot().bluetooth.detail.contains("host controller"))
+        fake.hostOn = true
+        update(.poweredOff)
+        precondition(monitor.snapshot().bluetooth.detail.contains("powered off"))
+        update(.resetting)
+        precondition(monitor.snapshot().bluetooth.detail.contains("resetting"))
+
+        update(.poweredOn)
+        fake.onConnectionRead = {
+            update(.poweredOff)
+            update(.poweredOn)
+        }
+        precondition(monitor.snapshot().bluetooth.status == .unknown)
+        fake.onConnectionRead = nil
+        fake.connected = false
+        precondition(monitor.snapshot().bluetooth.status == .unknown)
+        waitFor { fake.inquiries.count == 1 }
+        let canceled = fake.inquiries[0]
+        fake.connected = true
+        precondition(monitor.snapshot().bluetooth.status == .nearby && canceled.stops == 1)
+        fake.connected = false
+        canceled.emit(.found(targetAddress))
+        let disconnected = monitor.snapshot()
+        precondition(disconnected.bluetooth.status == .unknown && disconnected.wifi.status == .nearby)
+
+        update(.resetting)
+        let discovered = fake.poweredOn()
+        discovered.emit(.found(targetAddress))
+        precondition(monitor.snapshot().bluetooth.detail.contains("inquiry discovered"))
+        fake.connected = true
+        precondition(monitor.snapshot().bluetooth.detail == "Bluetooth connection active")
+        fake.connected = false
+        precondition(monitor.snapshot().bluetooth.status == .unknown)
     }
 
     private static func unsuccessfulRefresh() {
