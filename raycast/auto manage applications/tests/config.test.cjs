@@ -72,7 +72,7 @@ test("fallback only applies without an explicit Maximize flag", (t) => {
   });
   assert.equal(config.formatSummary(plain), "");
   const apps = { [blob.bundleId]: { ...explicit, maximize: { enabled: false } } };
-  assert.equal(config.formatSummary(config.resolveAppSettings({ apps }, blob)), "Minimize 5 min · Quit 30 min");
+  assert.equal(config.formatSummary(config.resolveAppSettings({ apps }, blob)), "Auto Minimize 5 min  ·  Quit 30 min");
   assert.equal(config.sameAppSettings(explicit, apps[blob.bundleId]), false);
 });
 
@@ -81,13 +81,13 @@ test("Quit and Open turn each other off when turned on and keep each other when 
   const initial = { ...explicit, maximize: { enabled: true } };
   let settings = config.toggleRule(initial, "open");
   assert.deepEqual(settings, { quit: rule(false, 30), minimize: rule(true, 5), open: rule(true, 7.5), maximize: { enabled: true } });
-  assert.equal(config.formatSummary(settings), "Maximize · Minimize 5 min · Open 7.5 min");
+  assert.equal(config.formatSummary(settings), "Auto Maximize  ·  Minimize 5 min  ·  Open 7.5 min");
   settings = config.toggleRule(settings, "quit");
   assert.deepEqual(settings, { quit: rule(true, 30), minimize: rule(true, 5), open: rule(false, 7.5), maximize: { enabled: true } });
-  assert.equal(config.formatSummary(settings), "Maximize · Minimize 5 min · Quit 30 min");
+  assert.equal(config.formatSummary(settings), "Auto Maximize  ·  Minimize 5 min  ·  Quit 30 min");
   settings = config.toggleRule(settings, "quit");
   assert.deepEqual(settings, { quit: rule(false, 30), minimize: rule(true, 5), open: rule(false, 7.5), maximize: { enabled: true } });
-  assert.equal(config.formatSummary(settings), "Maximize · Minimize 5 min");
+  assert.equal(config.formatSummary(settings), "Auto Maximize  ·  Minimize 5 min");
   settings = config.toggleRule(settings, "open");
   assert.deepEqual(settings, { quit: rule(false, 30), minimize: rule(true, 5), open: rule(true, 7.5), maximize: { enabled: true } });
   settings = config.toggleRule(settings, "open");
