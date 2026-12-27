@@ -1,0 +1,33 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "fix-spelling",
+  "title": "Fix Spelling",
+  "description": "Correct the spelling of selected text or text on the clipboard.",
+  "icon": "wavy-underline-rounded.png",
+  "author": "nivek_bori",
+  "platforms": ["macOS"],
+  "categories": ["Productivity"],
+  "private": true,
+  "commands": [
+    {
+      "name": "fix-spelling",
+      "title": "Fix Spelling",
+      "description": "Replace selected text or update the clipboard with corrected spelling.",
+      "mode": "no-view"
+    }
+  ],
+  "scripts": {
+    "build:helper": "mkdir -p .build && xcrun swiftc -O -module-cache-path .build/modules swift/fix-spelling.swift -o assets/fix-spelling-helper",
+    "build": "npm run build:helper && ray build -e dist -o dist",
+    "install:local": "npm run build:helper && ray build -e dist",
+    "dev": "npm run build:helper && ray develop"
+  },
+  "dependencies": {
+    "@raycast/api": "2.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.17",
+    "@types/react": "19.0.10",
+    "typescript": "5.9.3"
+  }
+}
