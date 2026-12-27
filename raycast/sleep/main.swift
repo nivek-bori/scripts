@@ -91,21 +91,6 @@ private func presenceActions(
     )
 }
 
-private struct PresenceStatus: Encodable {
-    let updatedAt: Date
-    let enabled: Bool
-    let batteryPercent: Int?
-    let onACPower: Bool?
-    let lidClosed: Bool?
-    let sleepDisabled: Bool?
-    let wifi: PhoneSensorSnapshot
-    let bluetooth: PhoneSensorSnapshot
-    let reason: PresenceDecision
-    let ownsOverride: Bool
-    let lastAction: String?
-    let lastError: String?
-}
-
 private final class DisplayBrightness {
     private typealias Get = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
     private typealias Set = @convention(c) (CGDirectDisplayID, Float) -> Int32
@@ -157,13 +142,25 @@ private final class LidWatcher {
     private let cycle: BrightnessCycle
     private let sleepDeadline: SleepDeadline
     private let files: PresenceFiles
-    private let monitor = PhonePresence(hostname: "nb.local", bluetoothAddress: "A8:BB:56:2F:C7:CF")
+    private let directory: URL
+    private lazy var monitor = PhonePresence(hostname: "nb.local", bluetoothAddress: "A8:BB:56:2F:C7:CF") { [weak self] in
+        self?.requestRefresh()
+    }
+    private var schedule = ControllerSchedule()
     private let policy = PresencePolicy()
     private var port: IONotificationPortRef?
     private var notification: io_object_t = IO_OBJECT_NULL
     private var timer: DispatchSourceTimer?
     private var previousLidState: Bool?
-    private var wakeObserver: NSObjectProtocol?
+    private var previousDisplayAsleep: Bool?
+    private var refreshPending = false
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var clockObserver: NSObjectProtocol?
+    private var powerSource: CFRunLoopSource?
+    private var directorySource: DispatchSourceFileSystemObject?
+    private var directoryErrorLogged = false
+    private var configFingerprint: [Data?] = []
+    private static let pausedSensor = PhoneSensorSnapshot(status: .unknown, detail: "Monitoring paused", ageSeconds: nil)
     private var signalSources: [DispatchSourceSignal] = []
     private var lastStatus: PresenceStatus?
     private var lastStatusTime: TimeInterval = -.infinity
@@ -171,6 +168,7 @@ private final class LidWatcher {
     init?(display: DisplayBrightness, cycle: BrightnessCycle, directory: URL) {
         powerDomain = openPowerDomain()
         guard powerDomain != IO_OBJECT_NULL else { return nil }
+        self.directory = directory
         self.display = display
         self.cycle = cycle
         sleepDeadline = SleepDeadline(directory: directory)
@@ -179,23 +177,44 @@ private final class LidWatcher {
 
     deinit {
         timer?.cancel()
-        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        directorySource?.cancel()
+        if let powerSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSource, .commonModes) }
+        for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        if let clockObserver { NotificationCenter.default.removeObserver(clockObserver) }
         if notification != IO_OBJECT_NULL { IOObjectRelease(notification) }
         if let port { IONotificationPortDestroy(port) }
         IOObjectRelease(powerDomain)
     }
 
     func start() {
-        monitor.start()
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            guard let self else { return }
-            self.policy.didWake()
-            self.monitor.stop()
-            self.monitor.start()
-            self.refresh()
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspaceObservers = [
+            workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.policy.didWake()
+                self.pauseMonitoring()
+                self.requestRefresh()
+            },
+        ]
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
+            workspaceObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.schedule.extendBurst(now: ProcessInfo.processInfo.systemUptime)
+                self?.requestRefresh()
+            })
         }
+        clockObserver = NotificationCenter.default.addObserver(
+            forName: .NSSystemClockDidChange, object: nil, queue: .main
+        ) { [weak self] _ in self?.requestRefresh() }
+        if let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            Unmanaged<LidWatcher>.fromOpaque(context).takeUnretainedValue().requestRefresh()
+        }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue() {
+            powerSource = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        } else {
+            log.error("Could not register for battery and AC notifications.")
+        }
+
         for signalNumber in [SIGTERM, SIGINT] {
             signal(signalNumber, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
@@ -211,7 +230,7 @@ private final class LidWatcher {
                 port, powerDomain, kIOGeneralInterest,
                 { context, _, message, _ in
                     guard message == LidWatcher.clamshellStateChange, let context else { return }
-                    Unmanaged<LidWatcher>.fromOpaque(context).takeUnretainedValue().refresh()
+                    Unmanaged<LidWatcher>.fromOpaque(context).takeUnretainedValue().requestRefresh()
                 },
                 Unmanaged.passUnretained(self).toOpaque(), &notification
             )
@@ -221,44 +240,118 @@ private final class LidWatcher {
         }
 
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .milliseconds(500), repeating: .milliseconds(500), leeway: .milliseconds(100))
-        timer.setEventHandler { [weak self] in self?.refresh() }
+        timer.setEventHandler { [weak self] in self?.requestRefresh() }
         self.timer = timer
-        timer.resume()
+        timer.activate()
         refresh()
     }
 
+    private func requestRefresh() {
+        guard !refreshPending else { return }
+        refreshPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshPending = false
+            self.refresh()
+        }
+    }
+
+    private func readFingerprint() -> [Data?] {
+        ControllerSchedule.fingerprint([files.enableFile, files.ownershipFile, sleepDeadline.file])
+    }
+
+    private func observeDirectory() {
+        guard directorySource == nil else { return }
+        let fd = open(directory.path, O_EVTONLY | O_CLOEXEC)
+        guard fd >= 0 else {
+            reportDirectoryError()
+            return
+        }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .delete, .rename, .revoke], queue: .main
+        )
+        source.setCancelHandler { close(fd) }
+        source.setEventHandler { [weak self, weak source] in
+            guard let self, let source else { return }
+            if !source.data.intersection([.delete, .rename, .revoke]).isEmpty {
+                source.cancel()
+                self.directorySource = nil
+                self.reportDirectoryError()
+            }
+            if self.readFingerprint() != self.configFingerprint { self.requestRefresh() }
+        }
+        directorySource = source
+        source.activate()
+    }
+
+    private func reportDirectoryError() {
+        guard !directoryErrorLogged else { return }
+        directoryErrorLogged = true
+        log.error("Could not watch the sleep settings directory.")
+    }
+
+    private func updateMonitoring() -> Bool {
+        let enabled = files.enabled
+        let owned = enabled && files.ownsOverride
+        let disabled = enabled ? readFlag("SleepDisabled") : nil
+        let deadline = enabled && !owned && disabled == true ? sleepDeadline.readDeadline() : nil
+        return schedule.updateMonitoring(
+            enabled: enabled, owned: owned, sleepDisabled: disabled, deadline: deadline, start: { [self] in monitor.start() },
+            stop: { [self] in monitor.stop() }
+        )
+    }
+
+    private func pauseMonitoring() {
+        _ = schedule.updateMonitoring(
+            enabled: false, owned: false, sleepDisabled: nil, deadline: nil, start: {},
+            stop: { [self] in monitor.stop() }
+        )
+    }
+
+    private func phoneSnapshot() -> PhonePresenceSnapshot {
+        if schedule.monitoring { return monitor.snapshot() }
+        return PhonePresenceSnapshot(wifi: Self.pausedSensor, bluetooth: Self.pausedSensor)
+    }
+
     private func refresh() {
-        let phone = monitor.snapshot()
+        observeDirectory()
+        configFingerprint = readFingerprint()
+        _ = updateMonitoring()
+        var phone = phoneSnapshot()
         let battery = batteryPercentage()
         let acPower = onACPower()
-        let phoneDecision = PresenceDecision.evaluate(
-            wifiNearby: phone.wifi.status == .nearby,
-            bluetoothNearby: phone.bluetooth.status == .nearby,
-            battery: battery,
-            onACPower: acPower ?? false
-        )
+        func phoneDecision() -> PresenceDecision {
+            PresenceDecision.evaluate(
+                wifiNearby: phone.wifi.status == .nearby, bluetoothNearby: phone.bluetooth.status == .nearby,
+                battery: battery, onACPower: acPower ?? false
+            )
+        }
+        let expiryCheckTime = Date()
         sleepDeadline.expireIfNeeded(
             sleepDisabled: { readFlag("SleepDisabled") },
             lidClosed: { !files.enabled && readFlag(kAppleClamshellStateKey) == true },
-            requestSleep: requestSleep,
+            requestSleep: requestSleep, now: expiryCheckTime,
             keepPrevention: {
-                guard files.enabled, phoneDecision == .phoneNotNearby,
+                if updateMonitoring() { phone = phoneSnapshot() }
+                guard files.enabled, phoneDecision() == .phoneNotNearby,
                       readFlag("SleepDisabled") == true else { return false }
                 if !files.ownsOverride { try files.recordOwnership() }
                 return true
             }
         )
         let lidClosed = readFlag(kAppleClamshellStateKey)
+        var needsRetry = false
         do {
-            try files.withLock {
+            needsRetry = try files.withLock {
+                if updateMonitoring() { phone = phoneSnapshot() }
+                defer { configFingerprint = readFingerprint() }
                 let decision: PresenceDecision
                 if !files.enabled {
                     decision = .paused
                 } else if !files.ownsOverride && readFlag("SleepDisabled") == true {
                     decision = .manualOverride
                 } else {
-                    decision = phoneDecision
+                    decision = phoneDecision()
                 }
                 let now = ProcessInfo.processInfo.systemUptime
                 policy.update(decision, now: now, actions: presenceActions(
@@ -270,26 +363,36 @@ private final class LidWatcher {
                     wifi: phone.wifi, bluetooth: phone.bluetooth, reason: decision,
                     ownsOverride: files.ownsOverride, lastAction: policy.lastAction, lastError: policy.lastError
                 ), now: now)
-            }
+                return policy.lastError != nil
+            } ?? true
         } catch {
+            needsRetry = true
             log.error("Could not update phone-aware sleep: \(error.localizedDescription, privacy: .public)")
         }
         let sleepDisabled = readFlag("SleepDisabled")
         if let lidClosed, lidClosed != previousLidState {
+            if previousLidState != nil { schedule.extendBurst(now: ProcessInfo.processInfo.systemUptime) }
             previousLidState = lidClosed
             log.info("Lid closed: \(lidClosed)")
         }
+        let displayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        let now = ProcessInfo.processInfo.systemUptime
+        if let previousDisplayAsleep, previousDisplayAsleep != displayAsleep { schedule.extendBurst(now: now) }
+        previousDisplayAsleep = displayAsleep
         cycle.update(lidClosed: lidClosed, sleepDisabled: sleepDisabled) { display.builtInPanel() }
+        let deadline = sleepDeadline.readDeadline()
+        let delay = schedule.delay(
+            now: now, wallTime: Date().timeIntervalSince1970, deadline: deadline,
+            expiryCheckTime: expiryCheckTime.timeIntervalSince1970,
+            lidClosed: lidClosed, displayAsleep: displayAsleep, sleepDisabled: sleepDisabled,
+            restorePending: cycle.hasPendingRestore, needsRetry: needsRetry
+        )
+        let heartbeat = 60 - (now - lastStatusTime)
+        timer?.schedule(deadline: .now() + (heartbeat > 0 ? min(delay, heartbeat) : delay))
     }
 
     private func writeStatus(_ status: PresenceStatus, now: TimeInterval) throws {
-        if let previous = lastStatus, now - lastStatusTime < 5,
-           status.enabled == previous.enabled, status.batteryPercent == previous.batteryPercent,
-           status.onACPower == previous.onACPower,
-           status.lidClosed == previous.lidClosed, status.sleepDisabled == previous.sleepDisabled,
-           status.wifi.status == previous.wifi.status, status.bluetooth.status == previous.bluetooth.status,
-           status.reason == previous.reason, status.ownsOverride == previous.ownsOverride,
-           status.lastAction == previous.lastAction, status.lastError == previous.lastError { return }
+        guard status.needsWrite(previous: lastStatus, elapsed: now - lastStatusTime) else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -299,7 +402,7 @@ private final class LidWatcher {
     }
 
     private func stop() {
-        monitor.stop()
+        pauseMonitoring()
         do {
             try files.withLock(waiting: true) {
                 try PresencePolicy.release(presenceActions(files: files, domain: powerDomain, requestSleep: requestSleep))

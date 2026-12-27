@@ -10,6 +10,7 @@ final class BrightnessCycle {
     private let restoreFile: URL
     private let log = Logger(subsystem: "com.nivekbori.raycast.lid-sleep", category: "brightness")
     private var pendingRestore: Float?
+    var hasPendingRestore: Bool { pendingRestore != nil }
     private var lastOpenBrightness: Float?
     private var lastError: String?
 

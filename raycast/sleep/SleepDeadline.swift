@@ -3,11 +3,11 @@ import Foundation
 import OSLog
 
 final class SleepDeadline {
-    private let file: URL
+    let file: URL
     private let lockFile: URL
     private let log = Logger(subsystem: "com.nivekbori.raycast.lid-sleep", category: "timer")
-    private var lastRestoreAttempt: (deadline: TimeInterval, date: Date)?
-    private var lastSleepAttempt: (deadline: TimeInterval, date: Date)?
+    private var lastRestoreAttempt: (deadline: TimeInterval, uptime: TimeInterval)?
+    private var lastSleepAttempt: (deadline: TimeInterval, uptime: TimeInterval)?
 
     init(directory: URL) {
         file = directory.appendingPathComponent("sleep-deadline")
@@ -16,9 +16,9 @@ final class SleepDeadline {
 
     func expireIfNeeded(
         sleepDisabled: () -> Bool?, lidClosed: () -> Bool?, requestSleep: () -> Bool,
-        keepPrevention: () throws -> Bool = { false }
+        now: Date = Date(), keepPrevention: () throws -> Bool = { false }
     ) {
-        let now = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
         guard let deadline = readDeadline(), deadline <= now.timeIntervalSince1970 else { return }
 
         // Share the lock with the Raycast commands and recheck after acquiring it.
@@ -38,10 +38,10 @@ final class SleepDeadline {
 
         if !handedOff, sleepDisabled() != false {
             if let lastRestoreAttempt, lastRestoreAttempt.deadline == deadline,
-               now.timeIntervalSince(lastRestoreAttempt.date) < 5 {
+               uptime - lastRestoreAttempt.uptime < 5 {
                 return
             }
-            lastRestoreAttempt = (deadline, now)
+            lastRestoreAttempt = (deadline, uptime)
             restoreSleep()
             guard sleepDisabled() == false else { return }
         }
@@ -49,10 +49,10 @@ final class SleepDeadline {
         // Check the current lid state after macOS has accepted the setting change.
         if !handedOff, lidClosed() == true {
             if let lastSleepAttempt, lastSleepAttempt.deadline == deadline,
-               now.timeIntervalSince(lastSleepAttempt.date) < 5 {
+               uptime - lastSleepAttempt.uptime < 5 {
                 return
             }
-            lastSleepAttempt = (deadline, now)
+            lastSleepAttempt = (deadline, uptime)
             guard requestSleep() else { return }
         }
 
@@ -83,7 +83,7 @@ final class SleepDeadline {
         }
     }
 
-    private func readDeadline() -> TimeInterval? {
+    func readDeadline() -> TimeInterval? {
         guard let text = try? String(contentsOf: file, encoding: .utf8),
               let deadline = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
               deadline.isFinite else { return nil }
