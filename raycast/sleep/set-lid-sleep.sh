@@ -65,7 +65,7 @@ stop_previous_timer() {
   [[ $pid =~ ^[1-9][0-9]*$ ]] || return 0
   local command
   command=$(/bin/ps -ww -o command= -p "$pid") || return 0
-  if [[ $command =~ ^/usr/bin/caffeinate\ (-dims(\ -t\ [0-9]+)?|-i\ -t\ [0-9]+)$ ]]; then
+  if [[ $command =~ ^/usr/bin/caffeinate\ (-(dims|ims)(\ -t\ [0-9]+)?|-i\ -t\ [0-9]+)$ ]]; then
     kill "$pid" 2>/dev/null || true
   fi
 }
@@ -140,7 +140,7 @@ trap rollback EXIT
 
 if [[ "$mode" != 0 ]]; then
   pending_file=$(/usr/bin/mktemp "$pid_file.XXXXXX")
-  args=(-dims)
+  args=(-ims)
   if [[ "$mode" == display ]]; then args=(-i); fi
   if (( duration > 0 )); then args+=(-t "$duration"); fi
   /usr/bin/nohup /usr/bin/caffeinate "${args[@]}" 9>&- </dev/null >/dev/null 2>&1 &

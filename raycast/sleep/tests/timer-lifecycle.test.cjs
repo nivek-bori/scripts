@@ -166,7 +166,7 @@ test('Feign -> shorter Feign replaces the old timer only after display success',
   assert.ok(fixtureState.events().lastIndexOf('DISPLAY') < fixtureState.events().indexOf(`STOP ${old}\n`));
 });
 
-test('Prevent -> Feign releases display assertion, global override and deadline', testContext => {
+test('Prevent -> Feign replaces system assertion and releases global override and deadline', testContext => {
   const fixtureState = fixture(testContext);
   fixtureState.ok(fixtureState.run('1', ['1', '0']));
   const old = fixtureState.pid();
@@ -186,7 +186,7 @@ test('Feign -> timed Prevent -> Allow retains the watcher and policy semantics',
   assert.equal(fixtureState.setting(), '1');
   assert.equal(fixtureState.deadline(), '2000000060\n');
   assert.deepEqual(fixtureState.jobs(), [fixtureState.pid()]);
-  assert.equal(fs.readFileSync(path.join(fixtureState.root, 'jobs', fixtureState.pid()), 'utf8'), '/usr/bin/caffeinate -dims -t 60\n');
+  assert.equal(fs.readFileSync(path.join(fixtureState.root, 'jobs', fixtureState.pid()), 'utf8'), '/usr/bin/caffeinate -ims -t 60\n');
   assert.match(fixtureState.events(), /WATCHER/);
   fixtureState.ok(fixtureState.run('0'));
   assert.equal(fixtureState.setting(), '0');
@@ -201,7 +201,7 @@ test('blank Prevent remains indefinite and clears an older deadline', testContex
   assert.equal(fixtureState.setting(), '1');
   assert.equal(fixtureState.deadline(), null);
   assert.deepEqual(fixtureState.jobs(), [fixtureState.pid()]);
-  assert.equal(fs.readFileSync(path.join(fixtureState.root, 'jobs', fixtureState.pid()), 'utf8'), '/usr/bin/caffeinate -dims\n');
+  assert.equal(fs.readFileSync(path.join(fixtureState.root, 'jobs', fixtureState.pid()), 'utf8'), '/usr/bin/caffeinate -ims\n');
 });
 
 for (const args of [[], ['0', '0'], ['bad', '1'], ['-1', '0'], ['999999999', '0'], ['1000000000', '0']]) {
@@ -313,6 +313,26 @@ test('Allow does not terminate a PID belonging to a different command', testCont
   const fixtureState = fixture(testContext);
   fs.writeFileSync(path.join(fixtureState.root, 'raycast-coffee-caffeinate.pid'), '12345\n');
   fs.writeFileSync(path.join(fixtureState.root, 'jobs/12345'), '/usr/bin/caffeinate -i -t 60 unrelated\n');
+  fixtureState.ok(fixtureState.run('0'));
+  assert.deepEqual(fixtureState.jobs(), ['12345']);
+  assert.doesNotMatch(fixtureState.events(), /STOP/);
+});
+
+for (const legacyFlags of ['-dims', '-dims -t 60']) {
+  test(`Allow cancels a legacy ${legacyFlags} timer`, testContext => {
+    const fixtureState = fixture(testContext);
+    fs.writeFileSync(path.join(fixtureState.root, 'raycast-coffee-caffeinate.pid'), '12345\n');
+    fs.writeFileSync(path.join(fixtureState.root, 'jobs/12345'), `/usr/bin/caffeinate ${legacyFlags}\n`);
+    fixtureState.ok(fixtureState.run('0'));
+    assert.deepEqual(fixtureState.jobs(), []);
+    assert.match(fixtureState.events(), /STOP 12345\n/);
+  });
+}
+
+test('Allow rejects unknown assertion flags', testContext => {
+  const fixtureState = fixture(testContext);
+  fs.writeFileSync(path.join(fixtureState.root, 'raycast-coffee-caffeinate.pid'), '12345\n');
+  fs.writeFileSync(path.join(fixtureState.root, 'jobs/12345'), '/usr/bin/caffeinate -imsx -t 60\n');
   fixtureState.ok(fixtureState.run('0'));
   assert.deepEqual(fixtureState.jobs(), ['12345']);
   assert.doesNotMatch(fixtureState.events(), /STOP/);

@@ -35,6 +35,8 @@ Here `DIRECTORY` is `~/Library/Application Support/Raycast Lid Sleep` expanded t
 
 Manual Raycast **Prevent Sleep** and **Allow Sleep** pause the automatic rule after their requested change succeeds. Re-enable the automatic rule explicitly to resume it. Existing manual deadlines retain their behavior.
 
+Manual **Prevent Sleep** keeps the Mac awake while allowing the display to follow its normal timeout.
+
 **Prevent Sleep** requires the installed watcher and permission to change `pmset -a disablesleep`; timed sessions require passwordless permission for both `0` and `1`. **Feign Sleep** requires a positive duration, sleeps the display, and prevents idle system sleep without requiring the watcher. Switching from Prevent Sleep to Feign Sleep restores normal system sleep policy, which may require administrator permission; Feign Sleep does not prevent lid-triggered sleep.
 
 These commands share one timer: a successful replacement stops the previous timer, and **Allow Sleep** cancels either mode. A failed replacement retains the previous PID and deadline and attempts to restore the previous power setting; a failed restoration is reported explicitly. Background startup is checked before replacement, but a later process crash cannot be prevented. Timers started by older, untracked versions of Feign Sleep cannot be recovered automatically.
