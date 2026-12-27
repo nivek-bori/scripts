@@ -1,0 +1,34 @@
+# Phone-aware lid sleep
+
+With the lid closed, request system sleep when the iPhone is nearby or Mac battery is at most 20%. Otherwise prevent system sleep, including lid-triggered sleep. With the lid open, never request sleep automatically. Keep-awake must be armed before closing the lid to avoid racing macOS.
+
+Nearby means a fresh positive from either sensor:
+
+- Wi-Fi: resolve the confirmed phone `nb.local`, require an on-link address on the Mac's Wi-Fi interface, and make a bounded TCP connection to the phone's existing port 62078. This verifies same-LAN reachability, not independently identical SSIDs. It does not read phone contents.
+- Bluetooth: make a targeted remote-name request to the confirmed paired phone `A8:BB:56:2F:C7:CF`. Require a successful fresh response; cached names and RSSI do not establish presence.
+
+Checks run every 10 seconds. A successful observation expires after 30 seconds. Unknown or unavailable presence is not positive presence; the 20% battery cutoff still applies. An already-sleeping Mac does not continuously detect phone departure or automatically wake for this policy.
+
+## Install and control
+
+`bash install.sh` builds and installs the native watcher as `Phone Sleep.app` in `~/Library/Application Support/Raycast Lid Sleep`. It uses the existing `com.nivekbori.raycast.lid-sleep` LaunchAgent, existing brightness restoration, existing manual timer, and existing exact passwordless permissions for `pmset -a disablesleep 0` and `1`. It does not install new sudo permissions or require Amphetamine or Hammerspoon.
+
+The executable remains accessible at `~/Library/Application Support/Raycast Lid Sleep/lid-watcher`.
+
+- `lid-watcher --enable DIRECTORY`: enable the automatic rule for that data directory.
+- `lid-watcher --disable DIRECTORY`: disable automatic control and release its own sleep override.
+- `lid-watcher --status DIRECTORY`: show the observed state and last action as JSON.
+
+Here `DIRECTORY` is `~/Library/Application Support/Raycast Lid Sleep` expanded to an absolute path. macOS may ask for Bluetooth and Local Network permission for Phone Sleep.
+
+Manual Raycast **Prevent Sleep** and **Allow Sleep** pause the automatic rule after their requested change succeeds. Re-enable the automatic rule explicitly to resume it. Existing manual deadlines retain their behavior.
+
+## Recovery and boundaries
+
+The controller shares `sleep-deadline.lock` with manual commands. It records ownership before setting the global sleep override and restores only its owned setting when disabled or terminated. LaunchAgent KeepAlive restarts ordinary crashes, and restart recovery reconciles ownership.
+
+Global `disablesleep` can outlive a process. A user LaunchAgent cannot guarantee cleanup after a hard kill followed by logout, or before login after an unexpected reboot. Normal termination cleanup and next-start recovery are implemented; this is not a system-level watchdog.
+
+Presence failure, restricted Wi-Fi client isolation, Bluetooth restrictions, or a changed phone hostname may cause a nearby phone to appear absent. This keeps the closed Mac awake above 20%; the low-battery cutoff still requests sleep. The operating system and hardware retain their emergency power protections.
+
+An open-lid check cannot establish physical closed-lid performance. Verify actual closure, reopening, charger changes, and phone departure before relying on unattended operation.
