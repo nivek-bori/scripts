@@ -19,6 +19,12 @@ private func readPowerFlag(_ domain: io_service_t, _ name: String) -> Bool? {
         .takeRetainedValue() as? Bool
 }
 
+private func onACPower() -> Bool? {
+    guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+          let source = IOPSGetProvidingPowerSourceType(info)?.takeRetainedValue() as String? else { return nil }
+    return source == kIOPSACPowerValue
+}
+
 private func batteryPercentage() -> Int? {
     guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
           let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
@@ -64,6 +70,7 @@ private struct PresenceStatus: Encodable {
     let updatedAt: Date
     let enabled: Bool
     let batteryPercent: Int?
+    let onACPower: Bool?
     let lidClosed: Bool?
     let sleepDisabled: Bool?
     let wifi: PhoneSensorSnapshot
@@ -199,10 +206,12 @@ private final class LidWatcher {
     private func refresh() {
         let phone = monitor.snapshot()
         let battery = batteryPercentage()
+        let acPower = onACPower()
         let phoneDecision = PresenceDecision.evaluate(
             wifiNearby: phone.wifi.status == .nearby,
             bluetoothNearby: phone.bluetooth.status == .nearby,
-            battery: battery
+            battery: battery,
+            onACPower: acPower ?? false
         )
         sleepDeadline.expireIfNeeded(
             sleepDisabled: { readFlag("SleepDisabled") },
@@ -231,7 +240,7 @@ private final class LidWatcher {
                     files: files, domain: powerDomain, requestSleep: requestSleep
                 ))
                 try writeStatus(PresenceStatus(
-                    updatedAt: Date(), enabled: files.enabled, batteryPercent: battery,
+                    updatedAt: Date(), enabled: files.enabled, batteryPercent: battery, onACPower: acPower,
                     lidClosed: lidClosed, sleepDisabled: readFlag("SleepDisabled"),
                     wifi: phone.wifi, bluetooth: phone.bluetooth, reason: decision,
                     ownsOverride: files.ownsOverride, lastAction: policy.lastAction, lastError: policy.lastError
@@ -251,6 +260,7 @@ private final class LidWatcher {
     private func writeStatus(_ status: PresenceStatus, now: TimeInterval) throws {
         if let previous = lastStatus, now - lastStatusTime < 5,
            status.enabled == previous.enabled, status.batteryPercent == previous.batteryPercent,
+           status.onACPower == previous.onACPower,
            status.lidClosed == previous.lidClosed, status.sleepDisabled == previous.sleepDisabled,
            status.wifi.status == previous.wifi.status, status.bluetooth.status == previous.bluetooth.status,
            status.reason == previous.reason, status.ownsOverride == previous.ownsOverride,

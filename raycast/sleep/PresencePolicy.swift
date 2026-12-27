@@ -4,8 +4,8 @@ import Foundation
 enum PresenceDecision: String, Encodable {
     case paused, manualOverride, lowBattery, phoneNearby, phoneNotNearby, batteryUnknown
 
-    static func evaluate(wifiNearby: Bool, bluetoothNearby: Bool, battery: Int?) -> Self {
-        if let battery, battery <= 20 { return .lowBattery }
+    static func evaluate(wifiNearby: Bool, bluetoothNearby: Bool, battery: Int?, onACPower: Bool) -> Self {
+        if !onACPower, let battery, battery <= 20 { return .lowBattery }
         if wifiNearby || bluetoothNearby { return .phoneNearby }
         return battery == nil ? .batteryUnknown : .phoneNotNearby
     }

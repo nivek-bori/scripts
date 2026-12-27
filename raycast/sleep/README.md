@@ -1,6 +1,6 @@
 # Phone-aware lid sleep
 
-With the lid closed, request system sleep when the iPhone is nearby or Mac battery is at most 20%. Otherwise prevent system sleep, including lid-triggered sleep. With the lid open, never request sleep automatically. Keep-awake must be armed before closing the lid to avoid racing macOS.
+With the lid closed, request system sleep when the iPhone is nearby, or when the Mac is on battery power and its battery is at most 20%. While the Mac is on AC power, the battery cutoff does not apply. Otherwise prevent system sleep, including lid-triggered sleep. With the lid open, never request sleep automatically. Keep-awake must be armed before closing the lid to avoid racing macOS.
 
 Nearby means a fresh positive from either sensor:
 
@@ -29,6 +29,6 @@ The controller shares `sleep-deadline.lock` with manual commands. It records own
 
 Global `disablesleep` can outlive a process. A user LaunchAgent cannot guarantee cleanup after a hard kill followed by logout, or before login after an unexpected reboot. Normal termination cleanup and next-start recovery are implemented; this is not a system-level watchdog.
 
-Presence failure, restricted Wi-Fi client isolation, Bluetooth restrictions, or a changed phone hostname may cause a nearby phone to appear absent. This keeps the closed Mac awake above 20%; the low-battery cutoff still requests sleep. The operating system and hardware retain their emergency power protections.
+Presence failure, restricted Wi-Fi client isolation, Bluetooth restrictions, or a changed phone hostname may cause a nearby phone to appear absent. This keeps the closed Mac awake; on battery power, the low-battery cutoff still requests sleep. The operating system and hardware retain their emergency power protections.
 
 An open-lid check cannot establish physical closed-lid performance. Verify actual closure, reopening, charger changes, and phone departure before relying on unattended operation.

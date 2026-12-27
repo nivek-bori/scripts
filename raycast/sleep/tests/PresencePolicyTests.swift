@@ -29,10 +29,19 @@ private final class Fixture {
         for wifi in [false, true] {
             for bluetooth in [false, true] {
                 for battery in [19, 20, 21, nil] {
-                    let decision = PresenceDecision.evaluate(wifiNearby: wifi, bluetoothNearby: bluetooth, battery: battery)
-                    assert(decision.allowsSleep == (wifi || bluetooth || battery == 19 || battery == 20))
-                    if battery == nil && !wifi && !bluetooth { assert(decision == .batteryUnknown) }
+                    for onAC in [false, true] {
+                        let decision = PresenceDecision.evaluate(
+                            wifiNearby: wifi, bluetoothNearby: bluetooth, battery: battery, onACPower: onAC
+                        )
+                        let lowBatteryAllows = !onAC && (battery == 19 || battery == 20)
+                        assert(decision.allowsSleep == (wifi || bluetooth || lowBatteryAllows))
+                        if battery == nil && !wifi && !bluetooth { assert(decision == .batteryUnknown) }
+                    }
                 }
+                assert(PresenceDecision.evaluate(wifiNearby: wifi, bluetoothNearby: bluetooth, battery: 20, onACPower: true)
+                    == (wifi || bluetooth ? .phoneNearby : .phoneNotNearby))
+                assert(PresenceDecision.evaluate(wifiNearby: wifi, bluetoothNearby: bluetooth, battery: 20, onACPower: false)
+                    == .lowBattery)
             }
         }
 
