@@ -1,0 +1,1 @@
+../../whisper-tools/raycast/transcribe-video.sh

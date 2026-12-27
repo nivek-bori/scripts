@@ -66,7 +66,7 @@ make_subtitles() (
   [[ -f $input && -r $input ]] || { fail "Cannot read $input"; return 1; }
   stem="${input:h}/${${input:t}:r}"
   caption="$stem.$extension"
-  video="$stem.captioned.mp4"
+  video="${stem}_captioned.mp4"
   [[ $caption != "$input" && ! -d $caption ]] || { fail "Cannot write $caption"; return 1; }
   work=$(mktemp -d "${input:h}/.whisper-tools.XXXXXXXX") || return 1
   trap 'rm -rf -- "$work"' EXIT
