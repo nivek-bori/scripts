@@ -75,7 +75,7 @@ burn_captions() (
   trap 'exit 143' TERM
   /bin/ln -s -- "$input" "$work/source" || return 1
 
-  rendered="$work/source.captioned.mp4"
+  rendered="$work/source_captioned.mp4"
   if ! "$subs" --burn --font-size "$font_size" -- "$work/source" > "$work/subs.log" 2>&1 || [[ ! -s $rendered ]]; then
     /usr/bin/tail -n 8 "$work/subs.log" >&2
     fail "Captioning failed: $input"
@@ -101,7 +101,7 @@ completed=0
 protected_paths=("${files[@]}")
 for file in "${files[@]}"; do
   stem="${file:h}/${${file:t}:r}"
-  video="$stem.captioned.mp4"
+  video="${stem}_captioned.mp4"
   previous_video=$(file_signature "$video")
   burn_captions "$file" "$video" 2>&1
   case $? in
@@ -118,7 +118,7 @@ if (( result )); then
   fi
 elif (( completed == 1 )); then
   stem="${${files[1]:t}:r}"
-  print -r -- "Saved ${stem//$'\n'/ }.captioned.mp4"
+  print -r -- "Saved ${stem//$'\n'/ }_captioned.mp4"
 else
   print -r -- "Captioned $completed videos."
 fi

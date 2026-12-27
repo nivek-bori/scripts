@@ -222,20 +222,33 @@ local function selectMicrophone()
 
     local default = hs.audiodevice.defaultInputDevice()
     local transport = default and default:transportType()
-    if transport and not transport:lower():find("bluetooth", 1, true) then
+    local defaultBluetooth = transport and transport:lower():find("bluetooth", 1, true)
+    if transport and transport ~= "Built-in" and not defaultBluetooth then
         return ":default"
     end
 
-    -- Opening a Bluetooth headset mic can lower the volume of audio already playing.
-    local fallback
+    -- Core Audio can still list the built-in mic after the lid disconnects it.
+    local registry = hs.execute("/usr/sbin/ioreg -r -k AppleClamshellState -d 1")
+    local lidClosed = registry and registry:match('"AppleClamshellState"%s*=%s*Yes')
+    if transport == "Built-in" and not lidClosed then return ":default" end
+
+    -- Prefer wired inputs because opening a Bluetooth headset mic can affect playback.
+    local usb, other, bluetooth
     for _, device in ipairs(hs.audiodevice.allInputDevices()) do
         local kind, name = device:transportType(), device:name()
-        if kind and name and not kind:lower():find("bluetooth", 1, true) then
-            if kind == "Built-in" then return ":" .. name end
-            fallback = fallback or ":" .. name
+        if kind and name then
+            if kind == "Built-in" then
+                if not lidClosed then return ":" .. name end
+            elseif kind == "USB" then
+                usb = usb or ":" .. name
+            elseif kind:lower():find("bluetooth", 1, true) then
+                bluetooth = bluetooth or ":" .. name
+            else
+                other = other or ":" .. name
+            end
         end
     end
-    return fallback
+    return usb or other or (defaultBluetooth and ":default") or bluetooth
 end
 
 local function startRecording()
@@ -252,7 +265,7 @@ local function startRecording()
     end
     local microphone = selectMicrophone()
     if not microphone then
-        hs.alert.show("Connect a built-in or wired microphone to keep Bluetooth playback volume.")
+        hs.alert.show("No usable microphone found. Connect an external microphone or open the MacBook lid.")
         return
     end
     local directory, created = hs.execute('/usr/bin/mktemp -d "${TMPDIR:-/tmp}/whisper-dictation.XXXXXXXX"')
@@ -305,7 +318,7 @@ local function startRecording()
     end
 end
 
-local hotkey = hs.hotkey.bind(DICTATION_HOTKEY.modifiers, DICTATION_HOTKEY.key, function()
+local function toggle()
     local session = active
     if not session then
         startRecording()
@@ -322,6 +335,8 @@ local hotkey = hs.hotkey.bind(DICTATION_HOTKEY.modifiers, DICTATION_HOTKEY.key, 
             end
         end)
     end
-end)
+end
 
-return { hotkey = hotkey }
+local hotkey = hs.hotkey.bind(DICTATION_HOTKEY.modifiers, DICTATION_HOTKEY.key, toggle)
+
+return { hotkey = hotkey, toggle = toggle }

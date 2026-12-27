@@ -39,7 +39,7 @@ Open a new terminal for the PATH change. Keep the repo in place while using the 
 ### Troubleshooting
 
 - **Shortcut conflict** → Check **System Settings → Keyboard → Keyboard Shortcuts → Spotlight** and **Input Sources**, or edit `DICTATION_HOTKEY` at the top of the Lua file and reload.
-- **Microphone selection** → Dictation uses the macOS default input if it is non-Bluetooth. When the default is a Bluetooth headset, dictation prefers the built-in mic or another non-Bluetooth input to keep playback volume steady. Set `MICROPHONE_INPUT` to a named input such as `":USB Microphone"` to override selection. [Apple’s explanation of Bluetooth playback volume](https://support.apple.com/en-us/102217)
+- **Microphone selection** → Dictation checks available inputs when each recording starts. It uses the macOS default when available, with two exceptions. A closed MacBook lid rules out the built-in mic. A Bluetooth default is used only when no non-Bluetooth input is available. The fallback order is built-in mic with the lid open, USB mic such as the Studio Display Microphone, other non-Bluetooth input, then Bluetooth. Set `MICROPHONE_INPUT` to a named input such as `":USB Microphone"` to override selection. [Apple’s guide to the built-in microphone disconnect](https://support.apple.com/en-us/guide/security/secbbd20b00b/web) · [Apple’s explanation of Bluetooth playback volume](https://support.apple.com/en-us/102217)
 - **Recording or transcription error** → Open the Hammerspoon **Console** for FFmpeg or whisper-cli diagnostics. For another dictation language, set `language` and `dictation_model=base` in `config.sh`, rerun the installer and reload Hammerspoon. The `.en` models only support English.
 - **Paste blocked** → Check Accessibility and focus a field that accepts Cmd+V. Secure input fields can block simulated keystrokes.
 - **Multiple clipboard items** → Copy a single item before dictating. The module keeps a multi-item clipboard intact when Hammerspoon cannot snapshot every item.
@@ -56,7 +56,7 @@ subs "interview.m4a" --model medium --lang es
 
 - **Sidecars** → Writes `<name>.srt` or `<name>.vtt` next to each source. Captions target about 42 characters per segment and split at word boundaries.
 - **Models** → `--model small|medium|large` selects small, medium, or large-v3. Run `./install.sh medium large-v3` while online to cache both larger models. For `--lang` other than `en` with the small model, run `./install.sh small` for multilingual weights. `--lang auto` detects the language with multilingual weights.
-- **Burn-in** → Also creates `<name>.captioned.mp4` for video inputs. Use `--font-size N` to change the caption size. It encodes the video as H.264 and copies the first audio stream. The source audio codec must be supported by the MP4 container. If rendering fails, the sidecar remains.
+- **Burn-in** → Also creates `<name>_captioned.mp4` for video inputs. Use `--font-size N` to change the caption size. It encodes the video as H.264 and copies the first audio stream. The source audio codec must be supported by the MP4 container. If rendering fails, the sidecar remains.
 - **Batch behavior** → Replaces existing sidecars and captioned outputs with the same names. It reports failed files, continues with the rest, and returns a nonzero exit code if any failed. Use `--` before file arguments beginning with `-`.
 
 ### Smoke test
@@ -70,7 +70,7 @@ ffmpeg -f lavfi -i color=c=black:s=640x360:r=25 -i test.aiff \
 subs sample.mp4
 cat sample.srt
 subs sample.mp4 --burn
-open sample.captioned.mp4
+open sample_captioned.mp4
 ```
 
 The SRT should contain a timed cue with the spoken sentence, and the MP4 should show white captions over a dark box near the bottom.
@@ -81,7 +81,7 @@ Add this repository’s `raycast` folder in **Raycast Settings → Script Comman
 
 - **Video path** accepts an absolute or home-relative path. Leave it blank to use all selected files in Finder.
 - **Font Size** is a dropdown with a default of `16`. Raycast shows the result in a compact toast.
-- **After a successful render**, the command saves or replaces `<name>.captioned.mp4` beside the source, discards the generated SRT, and moves the source to Trash. Files that fail stay in place while the command continues with the selection.
+- **After a successful render**, the command saves or replaces `<name>_captioned.mp4` beside the source, discards the generated SRT, and moves the source to Trash. Files that fail stay in place while the command continues with the selection.
 
 ## Finder Quick Action
 
