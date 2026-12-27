@@ -68,7 +68,7 @@ export function formatSummary(settings: ResolvedAppSettings): string {
   for (const rule of ["minimize", "quit", "open"] as const) {
     if (settings[rule].enabled) enabled.push(`${labels[rule]} ${settings[rule].minutes} min`);
   }
-  return enabled.length ? `Auto ${enabled.join(" · ")}` : "";
+  return enabled.length ? `Auto ${enabled.join("  ·  ")}` : "";
 }
 
 export function isValidDuration(value: unknown): value is number {
