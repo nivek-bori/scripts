@@ -20,8 +20,21 @@ struct PhonePresenceSnapshot: Codable {
     let bluetooth: PhoneSensorSnapshot
 }
 
-private final class BluetoothPermissionDelegate: NSObject, CBCentralManagerDelegate {
-    func centralManagerDidUpdateState(_ central: CBCentralManager) {}
+private final class BluetoothStateObserver: NSObject, CBCentralManagerDelegate {
+    private let update: (CBManagerState) -> Void
+    private var manager: CBCentralManager?
+
+    init(update: @escaping (CBManagerState) -> Void) {
+        self.update = update
+        super.init()
+        manager = CBCentralManager(delegate: self, queue: .main, options: [
+            CBCentralManagerOptionShowPowerAlertKey: false,
+        ])
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        update(central.state)
+    }
 }
 
 final class PhonePresence: @unchecked Sendable {
@@ -35,8 +48,18 @@ final class PhonePresence: @unchecked Sendable {
         let at: ContinuousClock.Instant
     }
 
-    private let hostname: String
-    private let bluetoothAddress: String
+    typealias ProbeResult = (PhoneSensorStatus, String)
+
+    struct Hardware {
+        let observeBluetooth: (@escaping (CBManagerState) -> Void) -> AnyObject?
+        let bluetoothAuthorization: () -> CBManagerAuthorization
+        let bluetoothPoweredOn: () -> Bool
+        let bluetoothNameRequest: () -> IOReturn?
+        let probeWiFi: () -> ProbeResult
+        var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
+    }
+
+    private let hardware: Hardware
     private let lock = NSLock()
     private let queues: [Sensor: DispatchQueue] = [
         .wifi: DispatchQueue(label: "phone-presence.wifi", qos: .utility),
@@ -45,13 +68,29 @@ final class PhonePresence: @unchecked Sendable {
     private var timers: [Sensor: DispatchSourceTimer] = [:]
     private var observations: [Sensor: Observation] = [:]
     private var generation = 0
-    private let permissionDelegate = BluetoothPermissionDelegate()
-    private var permissionManager: CBCentralManager?
-    private var askedForPermission = false
+    private var bluetoothState: CBManagerState = .unknown
+    private var bluetoothEpoch = 0
+    private var bluetoothObserver: AnyObject?
 
-    init(hostname: String, bluetoothAddress: String) {
-        self.hostname = hostname
-        self.bluetoothAddress = bluetoothAddress
+    convenience init(hostname: String, bluetoothAddress: String) {
+        self.init(hardware: Hardware(
+            observeBluetooth: { update in
+                guard Bundle.main.object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") is String else {
+                    return nil
+                }
+                return BluetoothStateObserver(update: update)
+            },
+            bluetoothAuthorization: { CBManager.authorization },
+            bluetoothPoweredOn: { IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON },
+            bluetoothNameRequest: {
+                IOBluetoothDevice(addressString: bluetoothAddress)?.remoteNameRequest(nil, withPageTimeout: 3200)
+            },
+            probeWiFi: { probeWiFi(hostname: hostname) }
+        ))
+    }
+
+    init(hardware: Hardware) {
+        self.hardware = hardware
     }
 
     deinit { stop() }
@@ -60,11 +99,13 @@ final class PhonePresence: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard timers.isEmpty else { return }
-        DispatchQueue.main.async { [weak self] in self?.requestBluetoothPermission() }
         let currentGeneration = generation
+        DispatchQueue.main.async { [weak self] in self?.startBluetoothObserver(generation: currentGeneration) }
         for sensor in Sensor.allCases {
             let timer = DispatchSource.makeTimerSource(queue: queues[sensor])
-            timer.schedule(deadline: .now(), repeating: .seconds(10), leeway: .milliseconds(500))
+            if sensor == .wifi {
+                timer.schedule(deadline: .now(), repeating: .seconds(10), leeway: .milliseconds(500))
+            }
             timer.setEventHandler { [weak self] in
                 self?.probe(sensor, generation: currentGeneration)
             }
@@ -73,32 +114,75 @@ final class PhonePresence: @unchecked Sendable {
         }
     }
 
-    private func requestBluetoothPermission() {
-        lock.lock()
-        let running = !timers.isEmpty
-        lock.unlock()
-        guard running, !askedForPermission,
-              Bundle.main.object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") is String,
-              CBManager.authorization == .notDetermined else { return }
-        askedForPermission = true
-        permissionManager = CBCentralManager(delegate: permissionDelegate, queue: .main, options: [
-            CBCentralManagerOptionShowPowerAlertKey: false,
-        ])
+    private func startBluetoothObserver(generation currentGeneration: Int) {
+        guard lock.withLock({ generation == currentGeneration && !timers.isEmpty }) else { return }
+        let observer = hardware.observeBluetooth { [weak self] state in
+            self?.updateBluetoothState(state, generation: currentGeneration)
+        }
+        lock.withLock {
+            guard generation == currentGeneration else { return }
+            bluetoothObserver = observer
+        }
+    }
+
+    private func updateBluetoothState(_ state: CBManagerState, generation currentGeneration: Int) {
+        lock.withLock {
+            guard generation == currentGeneration, bluetoothState != state else { return }
+            bluetoothState = state
+            invalidateBluetooth()
+            if state == .poweredOn {
+                timers[.bluetooth]?.schedule(deadline: .now(), repeating: .seconds(10), leeway: .milliseconds(500))
+            }
+        }
+    }
+
+    private func invalidateBluetooth() {
+        bluetoothEpoch += 1
+        observations.removeValue(forKey: .bluetooth)
     }
 
     func stop() {
-        lock.lock()
-        defer { lock.unlock() }
-        generation += 1
-        for timer in timers.values { timer.cancel() }
-        timers.removeAll()
-        observations.removeAll()
+        let observer = lock.withLock {
+            generation += 1
+            for timer in timers.values { timer.cancel() }
+            timers.removeAll()
+            observations.removeAll()
+            bluetoothState = .unknown
+            invalidateBluetooth()
+            let observer = bluetoothObserver
+            bluetoothObserver = nil
+            return observer
+        }
+        withExtendedLifetime(observer) {}
+    }
+
+    private func bluetoothHardwareIssue() -> String? {
+        switch hardware.bluetoothAuthorization() {
+        case .allowedAlways: break
+        case .notDetermined: return "Bluetooth permission has not been granted"
+        case .denied: return "Bluetooth permission denied"
+        case .restricted: return "Bluetooth permission restricted"
+        @unknown default: return "Bluetooth authorization unavailable"
+        }
+        return hardware.bluetoothPoweredOn() ? nil : "Bluetooth radio unavailable (host controller off or missing)"
+    }
+
+    private func bluetoothIssue(hardwareIssue: String?) -> String? {
+        switch bluetoothState {
+        case .poweredOn: return hardwareIssue
+        case .poweredOff: return "Bluetooth radio powered off"
+        case .resetting: return "Bluetooth is resetting"
+        case .unauthorized: return hardwareIssue ?? "Bluetooth unauthorized"
+        default: return hardwareIssue ?? "Bluetooth state unavailable"
+        }
     }
 
     func snapshot() -> PhonePresenceSnapshot {
+        let epoch = lock.withLock { bluetoothEpoch }
+        let hardwareIssue = bluetoothHardwareIssue()
+        let now = hardware.now()
         lock.lock()
         defer { lock.unlock() }
-        let now = ContinuousClock.now
         func read(_ sensor: Sensor) -> PhoneSensorSnapshot {
             guard let observation = observations[sensor] else {
                 return PhoneSensorSnapshot(status: .unknown, detail: "No completed probe", ageSeconds: nil)
@@ -110,38 +194,58 @@ final class PhonePresence: @unchecked Sendable {
             }
             return PhoneSensorSnapshot(status: observation.status, detail: observation.detail, ageSeconds: seconds)
         }
-        return PhonePresenceSnapshot(wifi: read(.wifi), bluetooth: read(.bluetooth))
+        let bluetooth: PhoneSensorSnapshot
+        if epoch != bluetoothEpoch {
+            let issue = bluetoothIssue(hardwareIssue: nil) ?? "Bluetooth availability changed"
+            bluetooth = PhoneSensorSnapshot(status: .unknown, detail: issue, ageSeconds: nil)
+        } else if let issue = bluetoothIssue(hardwareIssue: hardwareIssue) {
+            invalidateBluetooth()
+            bluetooth = PhoneSensorSnapshot(status: .unknown, detail: issue, ageSeconds: nil)
+        } else {
+            bluetooth = read(.bluetooth)
+        }
+        return PhonePresenceSnapshot(wifi: read(.wifi), bluetooth: bluetooth)
     }
 
     private func probe(_ sensor: Sensor, generation currentGeneration: Int) {
-        let started = ContinuousClock.now
-        let result: (PhoneSensorStatus, String)
-        switch sensor {
-        case .wifi: result = probeWiFi(hostname: hostname)
-        case .bluetooth: result = probeBluetooth(address: bluetoothAddress)
+        let started = hardware.now()
+        if sensor == .wifi {
+            let result = hardware.probeWiFi()
+            lock.withLock {
+                guard generation == currentGeneration else { return }
+                observations[.wifi] = Observation(status: result.0, detail: result.1, at: started)
+            }
+            return
         }
-        lock.lock()
-        defer { lock.unlock() }
-        guard generation == currentGeneration else { return }
-        observations[sensor] = Observation(status: result.0, detail: result.1, at: started)
+
+        let epoch = lock.withLock { bluetoothEpoch }
+        let dispatchIssue = bluetoothHardwareIssue()
+        let canProbe = lock.withLock {
+            guard generation == currentGeneration, bluetoothEpoch == epoch else { return false }
+            guard bluetoothIssue(hardwareIssue: dispatchIssue) == nil else {
+                invalidateBluetooth()
+                return false
+            }
+            return true
+        }
+        guard canProbe else { return }
+        let result = probeBluetooth(nameRequest: hardware.bluetoothNameRequest)
+        let completionIssue = bluetoothHardwareIssue()
+        lock.withLock {
+            guard generation == currentGeneration, bluetoothEpoch == epoch else { return }
+            guard bluetoothIssue(hardwareIssue: completionIssue) == nil else {
+                invalidateBluetooth()
+                return
+            }
+            observations[.bluetooth] = Observation(status: result.0, detail: result.1, at: started)
+        }
     }
 }
 
-private func probeBluetooth(address: String) -> (PhoneSensorStatus, String) {
-    switch CBManager.authorization {
-    case .allowedAlways: break
-    case .notDetermined: return (.unknown, "Bluetooth permission has not been granted")
-    case .denied: return (.unknown, "Bluetooth permission denied")
-    case .restricted: return (.unknown, "Bluetooth permission restricted")
-    @unknown default: return (.unknown, "Bluetooth authorization unavailable")
-    }
-    guard IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON else {
-        return (.unknown, "Bluetooth radio unavailable")
-    }
-    guard let device = IOBluetoothDevice(addressString: address) else {
+private func probeBluetooth(nameRequest: () -> IOReturn?) -> PhonePresence.ProbeResult {
+    guard let result = nameRequest() else {
         return (.unknown, "Bluetooth address unavailable")
     }
-    let result = device.remoteNameRequest(nil, withPageTimeout: 3200)
     if result == kBluetoothHCIErrorPageTimeout || result == kBluetoothHCIErrorConnectionTimeout || result == kIOReturnTimeout {
         return (.absent, "Bluetooth name request timed out")
     }
