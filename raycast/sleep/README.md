@@ -5,7 +5,7 @@ With the lid closed, request system sleep when the iPhone is nearby, or when the
 Nearby means a fresh positive from either sensor:
 
 - Wi-Fi: resolve the confirmed phone `nb.local`, require an on-link address on the Mac's Wi-Fi interface, and make a bounded TCP connection to the phone's existing port 62078. This verifies same-LAN reachability, not independently identical SSIDs. It does not read phone contents.
-- Bluetooth: make a targeted remote-name request to the confirmed paired phone `A8:BB:56:2F:C7:CF`. Require a successful fresh response while CoreBluetooth and the host controller both report the radio on and Bluetooth permission is granted. Radio-state changes invalidate the Bluetooth observation and discard in-flight results from the previous state. A fresh Wi-Fi result can still establish presence when Bluetooth is off.
+- Bluetooth: run a short Classic Bluetooth inquiry and accept a fresh discovery callback for the confirmed phone address `A8:BB:56:2F:C7:CF`. A locked or non-discoverable iPhone may go undetected, so an inquiry without a matching callback reports unknown. Radio state, permission, and controller power gate discovery, and detected state changes discard previous Bluetooth results. A fresh Wi-Fi result can still establish presence when Bluetooth is unavailable.
 
 Checks run every 10 seconds. A successful observation expires after 30 seconds. Unknown or unavailable presence is not positive presence; the 20% battery cutoff still applies. An already-sleeping Mac does not continuously detect phone departure or automatically wake for this policy.
 

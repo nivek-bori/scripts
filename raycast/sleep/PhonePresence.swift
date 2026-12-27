@@ -37,6 +37,57 @@ private final class BluetoothStateObserver: NSObject, CBCentralManagerDelegate {
     }
 }
 
+enum BluetoothInquiryEvent {
+    case found(String)
+    case completed(IOReturn, aborted: Bool)
+}
+
+protocol BluetoothInquiry: AnyObject {
+    func start() -> IOReturn
+    func stop()
+}
+
+private final class ClassicBluetoothInquiry: NSObject, IOBluetoothDeviceInquiryDelegate, BluetoothInquiry {
+    private let report: (BluetoothInquiry, BluetoothInquiryEvent) -> Void
+    private var inquiry: IOBluetoothDeviceInquiry?
+
+    init(report: @escaping (BluetoothInquiry, BluetoothInquiryEvent) -> Void) {
+        self.report = report
+        super.init()
+        inquiry = IOBluetoothDeviceInquiry(delegate: self)
+        inquiry?.updateNewDeviceNames = false
+        inquiry?.inquiryLength = 4
+    }
+
+    func start() -> IOReturn {
+        let status = inquiry?.start() ?? kIOReturnNoResources
+        if status != kIOReturnSuccess { inquiry?.delegate = nil }
+        return status
+    }
+
+    func stop() {
+        inquiry?.delegate = nil
+        _ = inquiry?.stop()
+    }
+
+    func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry!, device: IOBluetoothDevice!) {
+        guard let address = device?.addressString else { return }
+        deliver(.found(address), from: sender)
+    }
+
+    func deviceInquiryComplete(_ sender: IOBluetoothDeviceInquiry!, error: IOReturn, aborted: Bool) {
+        deliver(.completed(error, aborted: aborted), from: sender)
+    }
+
+    private func deliver(_ event: BluetoothInquiryEvent, from sender: IOBluetoothDeviceInquiry?) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let sender, self.inquiry === sender else { return }
+            if case .completed = event { sender.delegate = nil }
+            self.report(self, event)
+        }
+    }
+}
+
 final class PhonePresence: @unchecked Sendable {
     private enum Sensor: Hashable, CaseIterable {
         case wifi, bluetooth
@@ -48,22 +99,32 @@ final class PhonePresence: @unchecked Sendable {
         let at: ContinuousClock.Instant
     }
 
+    private struct PendingInquiry {
+        let inquiry: BluetoothInquiry
+        let generation: Int
+        let epoch: Int
+        let deadline: DispatchTime
+        let watchdog: DispatchWorkItem
+    }
+
     typealias ProbeResult = (PhoneSensorStatus, String)
 
     struct Hardware {
         let observeBluetooth: (@escaping (CBManagerState) -> Void) -> AnyObject?
         let bluetoothAuthorization: () -> CBManagerAuthorization
         let bluetoothPoweredOn: () -> Bool
-        let bluetoothNameRequest: () -> IOReturn?
+        let makeBluetoothInquiry: (@escaping (BluetoothInquiry, BluetoothInquiryEvent) -> Void) -> BluetoothInquiry
         let probeWiFi: () -> ProbeResult
         var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
+        var inquiryTimeout: DispatchTimeInterval = .seconds(6)
     }
 
     private let hardware: Hardware
+    private let bluetoothAddress: String
     private let lock = NSLock()
     private let queues: [Sensor: DispatchQueue] = [
         .wifi: DispatchQueue(label: "phone-presence.wifi", qos: .utility),
-        .bluetooth: DispatchQueue(label: "phone-presence.bluetooth", qos: .utility),
+        .bluetooth: .main,
     ]
     private var timers: [Sensor: DispatchSourceTimer] = [:]
     private var observations: [Sensor: Observation] = [:]
@@ -71,9 +132,10 @@ final class PhonePresence: @unchecked Sendable {
     private var bluetoothState: CBManagerState = .unknown
     private var bluetoothEpoch = 0
     private var bluetoothObserver: AnyObject?
+    private var pendingInquiry: PendingInquiry?
 
     convenience init(hostname: String, bluetoothAddress: String) {
-        self.init(hardware: Hardware(
+        self.init(bluetoothAddress: bluetoothAddress, hardware: Hardware(
             observeBluetooth: { update in
                 guard Bundle.main.object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") is String else {
                     return nil
@@ -82,15 +144,18 @@ final class PhonePresence: @unchecked Sendable {
             },
             bluetoothAuthorization: { CBManager.authorization },
             bluetoothPoweredOn: { IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON },
-            bluetoothNameRequest: {
-                IOBluetoothDevice(addressString: bluetoothAddress)?.remoteNameRequest(nil, withPageTimeout: 3200)
-            },
+            makeBluetoothInquiry: { ClassicBluetoothInquiry(report: $0) },
             probeWiFi: { probeWiFi(hostname: hostname) }
         ))
     }
 
-    init(hardware: Hardware) {
+    init(bluetoothAddress: String, hardware: Hardware) {
+        self.bluetoothAddress = Self.normalizedAddress(bluetoothAddress)
         self.hardware = hardware
+    }
+
+    private static func normalizedAddress(_ address: String) -> String {
+        address.replacingOccurrences(of: "-", with: ":").uppercased()
     }
 
     deinit { stop() }
@@ -126,33 +191,49 @@ final class PhonePresence: @unchecked Sendable {
     }
 
     private func updateBluetoothState(_ state: CBManagerState, generation currentGeneration: Int) {
-        lock.withLock {
-            guard generation == currentGeneration, bluetoothState != state else { return }
+        let canceled = lock.withLock { () -> PendingInquiry? in
+            guard generation == currentGeneration, bluetoothState != state else { return nil }
             bluetoothState = state
-            invalidateBluetooth()
+            let canceled = invalidateBluetooth()
             if state == .poweredOn {
                 timers[.bluetooth]?.schedule(deadline: .now(), repeating: .seconds(10), leeway: .milliseconds(500))
             }
+            return canceled
+        }
+        cancelInquiry(canceled)
+    }
+
+    private func invalidateBluetooth() -> PendingInquiry? {
+        bluetoothEpoch += 1
+        observations.removeValue(forKey: .bluetooth)
+        let canceled = pendingInquiry
+        pendingInquiry = nil
+        return canceled
+    }
+
+    private func cancelInquiry(_ pending: PendingInquiry?) {
+        guard let pending else { return }
+        pending.watchdog.cancel()
+        if Thread.isMainThread {
+            pending.inquiry.stop()
+        } else {
+            DispatchQueue.main.async { pending.inquiry.stop() }
         }
     }
 
-    private func invalidateBluetooth() {
-        bluetoothEpoch += 1
-        observations.removeValue(forKey: .bluetooth)
-    }
-
     func stop() {
-        let observer = lock.withLock {
+        let (observer, canceled) = lock.withLock {
             generation += 1
             for timer in timers.values { timer.cancel() }
             timers.removeAll()
             observations.removeAll()
             bluetoothState = .unknown
-            invalidateBluetooth()
+            let canceled = invalidateBluetooth()
             let observer = bluetoothObserver
             bluetoothObserver = nil
-            return observer
+            return (observer, canceled)
         }
+        cancelInquiry(canceled)
         withExtendedLifetime(observer) {}
     }
 
@@ -181,8 +262,12 @@ final class PhonePresence: @unchecked Sendable {
         let epoch = lock.withLock { bluetoothEpoch }
         let hardwareIssue = bluetoothHardwareIssue()
         let now = hardware.now()
+        var canceled: PendingInquiry?
         lock.lock()
-        defer { lock.unlock() }
+        defer {
+            lock.unlock()
+            cancelInquiry(canceled)
+        }
         func read(_ sensor: Sensor) -> PhoneSensorSnapshot {
             guard let observation = observations[sensor] else {
                 return PhoneSensorSnapshot(status: .unknown, detail: "No completed probe", ageSeconds: nil)
@@ -199,7 +284,7 @@ final class PhonePresence: @unchecked Sendable {
             let issue = bluetoothIssue(hardwareIssue: nil) ?? "Bluetooth availability changed"
             bluetooth = PhoneSensorSnapshot(status: .unknown, detail: issue, ageSeconds: nil)
         } else if let issue = bluetoothIssue(hardwareIssue: hardwareIssue) {
-            invalidateBluetooth()
+            canceled = invalidateBluetooth()
             bluetooth = PhoneSensorSnapshot(status: .unknown, detail: issue, ageSeconds: nil)
         } else {
             bluetooth = read(.bluetooth)
@@ -218,41 +303,81 @@ final class PhonePresence: @unchecked Sendable {
             return
         }
 
-        let epoch = lock.withLock { bluetoothEpoch }
-        let dispatchIssue = bluetoothHardwareIssue()
-        let canProbe = lock.withLock {
-            guard generation == currentGeneration, bluetoothEpoch == epoch else { return false }
-            guard bluetoothIssue(hardwareIssue: dispatchIssue) == nil else {
-                invalidateBluetooth()
-                return false
+        startInquiry(generation: currentGeneration)
+    }
+
+    private func startInquiry(generation currentGeneration: Int) {
+        let hardwareIssue = bluetoothHardwareIssue()
+        let (epoch, canceled) = lock.withLock { () -> (Int?, PendingInquiry?) in
+            guard generation == currentGeneration else { return (nil, nil) }
+            guard bluetoothIssue(hardwareIssue: hardwareIssue) == nil else {
+                return (nil, invalidateBluetooth())
             }
+            return (pendingInquiry == nil ? bluetoothEpoch : nil, nil)
+        }
+        cancelInquiry(canceled)
+        guard let epoch else { return }
+
+        let inquiry = hardware.makeBluetoothInquiry { [weak self] sender, event in
+            self?.handleInquiry(sender, event: event)
+        }
+        let deadline = DispatchTime.now() + hardware.inquiryTimeout
+        let watchdog = DispatchWorkItem { [weak self, weak inquiry] in
+            guard let inquiry else { return }
+            self?.finishInquiry(inquiry, result: (.unknown, "Bluetooth inquiry timed out"), stop: true)
+        }
+        let installed = lock.withLock {
+            guard generation == currentGeneration, bluetoothEpoch == epoch else { return false }
+            pendingInquiry = PendingInquiry(inquiry: inquiry, generation: currentGeneration,
+                                           epoch: epoch, deadline: deadline, watchdog: watchdog)
             return true
         }
-        guard canProbe else { return }
-        let result = probeBluetooth(nameRequest: hardware.bluetoothNameRequest)
-        let completionIssue = bluetoothHardwareIssue()
-        lock.withLock {
-            guard generation == currentGeneration, bluetoothEpoch == epoch else { return }
-            guard bluetoothIssue(hardwareIssue: completionIssue) == nil else {
-                invalidateBluetooth()
-                return
-            }
-            observations[.bluetooth] = Observation(status: result.0, detail: result.1, at: started)
+        guard installed else { return }
+        DispatchQueue.main.asyncAfter(deadline: deadline, execute: watchdog)
+        let status = inquiry.start()
+        if status != kIOReturnSuccess {
+            finishInquiry(inquiry, result: (.unknown, "Bluetooth inquiry could not start (\(status))"), stop: false)
         }
     }
-}
 
-private func probeBluetooth(nameRequest: () -> IOReturn?) -> PhonePresence.ProbeResult {
-    guard let result = nameRequest() else {
-        return (.unknown, "Bluetooth address unavailable")
+    private func handleInquiry(_ sender: BluetoothInquiry, event: BluetoothInquiryEvent) {
+        switch event {
+        case .found(let address):
+            guard Self.normalizedAddress(address) == bluetoothAddress else { return }
+            finishInquiry(sender, result: (.nearby, "Bluetooth inquiry discovered the phone"), stop: true)
+        case .completed(let error, let aborted):
+            let detail: String
+            if aborted {
+                detail = "Bluetooth inquiry aborted"
+            } else if error != kIOReturnSuccess {
+                detail = "Bluetooth inquiry failed (\(error))"
+            } else {
+                detail = "Bluetooth inquiry did not discover the phone"
+            }
+            finishInquiry(sender, result: (.unknown, detail), stop: false)
+        }
     }
-    if result == kBluetoothHCIErrorPageTimeout || result == kBluetoothHCIErrorConnectionTimeout || result == kIOReturnTimeout {
-        return (.absent, "Bluetooth name request timed out")
+
+    private func finishInquiry(_ sender: BluetoothInquiry, result: ProbeResult, stop: Bool) {
+        let hardwareIssue = bluetoothHardwareIssue()
+        let observedAt = hardware.now()
+        let finished = lock.withLock { () -> PendingInquiry? in
+            guard let pending = pendingInquiry, pending.inquiry === sender,
+                  generation == pending.generation, bluetoothEpoch == pending.epoch else { return nil }
+            guard bluetoothIssue(hardwareIssue: hardwareIssue) == nil else { return invalidateBluetooth() }
+            pendingInquiry = nil
+            let outcome = DispatchTime.now() >= pending.deadline
+                ? (PhoneSensorStatus.unknown, "Bluetooth inquiry timed out")
+                : result
+            observations[.bluetooth] = Observation(status: outcome.0, detail: outcome.1, at: observedAt)
+            return pending
+        }
+        if stop {
+            cancelInquiry(finished)
+        } else {
+            finished?.watchdog.cancel()
+        }
     }
-    guard result == kIOReturnSuccess else {
-        return (.unknown, "Bluetooth name request failed (\(result))")
-    }
-    return (.nearby, "Bluetooth remote name request completed")
 }
 
 private struct WiFiIPv4 {
