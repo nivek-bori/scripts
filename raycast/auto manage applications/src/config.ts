@@ -4,11 +4,71 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const durations = Array.from({ length: 15 }, (_, index) => index + 1);
-export type Mode = "none" | "quit" | "minimize" | "open";
-export type AppSettings = { mode: Mode; minutes: number };
+const timedRules = ["quit", "minimize", "open"] as const;
+const legacyMaximizeNames = new Set(["Blob", "Notion", "Dia", "Whiteboard", "Grok Build"]);
+
+export type TimedRuleName = (typeof timedRules)[number];
+export type RuleName = TimedRuleName | "maximize";
+type Rule = { enabled: boolean };
+type TimedRule = Rule & { minutes: number };
+export type AppSettings = Record<TimedRuleName, TimedRule> & { maximize?: Rule };
+export type ResolvedAppSettings = AppSettings & { maximize: Rule };
 export type Config = { apps: Record<string, AppSettings> };
 
-export const defaultSettings: AppSettings = { mode: "none", minutes: 15 };
+type ApplicationIdentity = { bundleId: string; name: string; localizedName?: string };
+
+function timedSettings(minutes: number, enabledMode?: TimedRuleName): Record<TimedRuleName, TimedRule> {
+  return {
+    quit: { enabled: enabledMode === "quit", minutes },
+    minimize: { enabled: enabledMode === "minimize", minutes },
+    open: { enabled: enabledMode === "open", minutes },
+  };
+}
+
+export function appSettings(config: Config, bundleId: string): AppSettings | undefined {
+  return Object.hasOwn(config.apps, bundleId) ? config.apps[bundleId] : undefined;
+}
+
+export function resolveAppSettings(config: Config, application: ApplicationIdentity): ResolvedAppSettings {
+  const settings = appSettings(config, application.bundleId);
+  const name = application.name || application.localizedName || "";
+  return {
+    ...(settings ?? timedSettings(15)),
+    maximize: settings?.maximize ?? { enabled: legacyMaximizeNames.has(name) },
+  };
+}
+
+export function sameAppSettings(first: AppSettings | undefined, second: AppSettings | undefined): boolean {
+  if (!first || !second) return first === second;
+  return first.maximize?.enabled === second.maximize?.enabled && timedRules.every((rule) =>
+    first[rule].enabled === second[rule].enabled && first[rule].minutes === second[rule].minutes
+  );
+}
+
+export function toggleRule(settings: ResolvedAppSettings, rule: RuleName): ResolvedAppSettings {
+  const enabled = !settings[rule].enabled;
+  const updated = { ...settings, [rule]: { ...settings[rule], enabled } };
+  if (rule === "quit") updated.open = { ...settings.open, enabled: !enabled };
+  if (rule === "open") updated.quit = { ...settings.quit, enabled: !enabled };
+  return updated;
+}
+
+export function setRuleInterval(settings: ResolvedAppSettings, rule: TimedRuleName, minutes: number): ResolvedAppSettings {
+  return { ...settings, [rule]: { ...settings[rule], minutes } };
+}
+
+export function intervalChoices(current: number): number[] {
+  return durations.includes(current) ? durations : [...durations, current].sort((first, second) => first - second);
+}
+
+export function formatSummary(settings: ResolvedAppSettings): string {
+  const enabled: string[] = [];
+  for (const rule of ["minimize", "quit", "open"] as const) {
+    if (settings[rule].enabled) enabled.push(`${rule} ${settings[rule].minutes}min`);
+  }
+  if (settings.maximize.enabled) enabled.push("maximize");
+  return enabled.length ? `Auto ${enabled.join(", ")}` : "";
+}
 
 export function isValidDuration(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= Number.MAX_VALUE / 60;
@@ -21,22 +81,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isTimedRule(value: unknown): value is TimedRule {
+  return isRecord(value) && typeof value.enabled === "boolean" && isValidDuration(value.minutes);
+}
+
+function parseAppSettings(value: unknown): AppSettings | undefined {
+  if (!isRecord(value)) return;
+  let maximize: Rule | undefined;
+  if (Object.hasOwn(value, "maximize")) {
+    if (!isRecord(value.maximize) || typeof value.maximize.enabled !== "boolean") return;
+    maximize = { enabled: value.maximize.enabled };
+  }
+
+  let settings: AppSettings;
+  if (timedRules.some((rule) => Object.hasOwn(value, rule))) {
+    if (Object.hasOwn(value, "mode") || Object.hasOwn(value, "minutes")) return;
+    const { quit, minimize, open } = value;
+    if (!isTimedRule(quit) || !isTimedRule(minimize) || !isTimedRule(open) || (quit.enabled && open.enabled)) return;
+    settings = { quit, minimize, open };
+  } else {
+    const { mode, minutes } = value;
+    if ((mode !== "none" && mode !== "quit" && mode !== "minimize" && mode !== "open") || !isValidDuration(minutes)) return;
+    settings = timedSettings(minutes, mode === "none" ? undefined : mode);
+  }
+  return maximize ? { ...settings, maximize } : settings;
+}
+
 function parseConfig(contents: string): Config {
   const value: unknown = JSON.parse(contents);
   if (!isRecord(value) || !isRecord(value.apps)) throw new Error("The configuration must contain an apps object.");
 
-  for (const [bundleId, settings] of Object.entries(value.apps)) {
-    if (
-      !bundleId ||
-      !isRecord(settings) ||
-      (settings.mode !== "none" && settings.mode !== "quit" && settings.mode !== "minimize" && settings.mode !== "open") ||
-      !isValidDuration(settings.minutes)
-    ) {
-      throw new Error(`Invalid settings for application ${bundleId || "(empty bundle ID)"}.`);
-    }
-  }
-
-  return value as Config;
+  const apps = Object.entries(value.apps).map(([bundleId, value]) => {
+    const settings = parseAppSettings(value);
+    if (!bundleId || !settings) throw new Error(`Invalid settings for application ${bundleId || "(empty bundle ID)"}.`);
+    return [bundleId, settings] as const;
+  });
+  return { apps: Object.fromEntries(apps) };
 }
 
 export async function readConfig(): Promise<Config> {

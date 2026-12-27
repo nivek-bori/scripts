@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "auto-manage-applications",
   "title": "Auto Manage Application",
-  "description": "Automatically quit, minimize, or hidden-launch applications after they have been absent for a chosen interval.",
+  "description": "Manage independent automatic quit, minimize, open, and maximize rules for each application.",
   "icon": "auto-manage-applications.png",
   "author": "nivek_bori",
   "platforms": ["macOS"],
@@ -12,7 +12,7 @@
     {
       "name": "manage-applications",
       "title": "Auto Manage Applications",
-      "description": "Choose which applications to quit, minimize, or hidden-launch after absence.",
+      "description": "Configure automatic quit, minimize, open, and maximize rules with individual intervals.",
       "mode": "view"
     }
   ],

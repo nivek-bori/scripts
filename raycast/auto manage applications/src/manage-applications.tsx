@@ -1,26 +1,38 @@
-import { Action, ActionPanel, Application, Detail, getApplications, List, showToast, Toast, useNavigation } from "@raycast/api";
-import { useEffect, useRef, useState } from "react";
-import { AppSettings, Config, defaultSettings, durations, Mode, readConfig, writeConfig } from "./config";
+import { Action, ActionPanel, Application, Detail, getApplications, Icon, List, showToast, Toast, useNavigation } from "@raycast/api";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  appSettings, Config, formatSummary, intervalChoices, readConfig, ResolvedAppSettings, resolveAppSettings,
+  RuleName, sameAppSettings, setRuleInterval, TimedRuleName, toggleRule, writeConfig,
+} from "./config";
 import { ensureInstalled, getAccessibilityStatus, requestAccessibility } from "./service";
 
 type IdentifiedApplication = Application & { bundleId: string };
+
+const rules = [
+  { name: "quit", title: "Auto Quit" },
+  { name: "minimize", title: "Auto Minimize" },
+  { name: "open", title: "Auto Open" },
+  { name: "maximize", title: "Auto Maximize" },
+] as const;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function nextMode(mode: Mode): Mode {
-  if (mode === "none") return "quit";
-  if (mode === "quit") return "minimize";
-  if (mode === "minimize") return "open";
-  return "none";
-}
-
-function modeAction(mode: Mode): string {
-  if (mode === "none") return "Set Auto Quit";
-  if (mode === "quit") return "Set Auto Minimize";
-  if (mode === "minimize") return "Set Auto Open";
-  return "Turn Off Auto Management";
+function createConfigStore() {
+  let config: Config = { apps: {} };
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => config,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    publish(next: Config) {
+      config = next;
+      for (const listener of listeners) listener();
+    },
+  };
 }
 
 function identifiedApplications(applications: Application[]): IdentifiedApplication[] {
@@ -35,29 +47,80 @@ function identifiedApplications(applications: Application[]): IdentifiedApplicat
   );
 }
 
-type IntervalProps = { application: string; current: number; onSave: (minutes: number) => Promise<boolean> };
+type SettingsViewProps = {
+  application: IdentifiedApplication;
+  store: ReturnType<typeof createConfigStore>;
+};
 
-function IntervalList(props: IntervalProps) {
+type IntervalProps = SettingsViewProps & {
+  rule: TimedRuleName;
+  ruleTitle: string;
+  onSave: (minutes: number) => Promise<boolean>;
+};
+
+function IntervalList({ application, store, rule, ruleTitle, onSave }: IntervalProps) {
   const { pop } = useNavigation();
+  const config = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const current = resolveAppSettings(config, application)[rule].minutes;
 
   async function choose(minutes: number) {
-    if (await props.onSave(minutes)) pop();
+    if (await onSave(minutes)) pop();
   }
 
   return (
-    <List navigationTitle={`Change Interval: ${props.application}`} searchBarPlaceholder="Choose an interval...">
-      {durations.map((minutes) => (
+    <List navigationTitle={`Change Interval: ${application.localizedName || application.name} — ${ruleTitle}`}
+      searchBarPlaceholder="Choose an interval...">
+      {intervalChoices(current).map((minutes) => (
         <List.Item key={minutes} title={`${minutes} ${minutes === 1 ? "minute" : "minutes"}`}
-          accessories={minutes === props.current ? [{ text: "Current" }] : []}
+          accessories={minutes === current ? [{ text: "Current" }] : []}
           actions={<ActionPanel><Action title="Set Interval" onAction={() => choose(minutes)} /></ActionPanel>} />
       ))}
     </List>
   );
 }
 
+type RuleListProps = SettingsViewProps & {
+  onToggle: (rule: RuleName) => Promise<void>;
+  onSetInterval: (rule: TimedRuleName, minutes: number) => Promise<boolean>;
+};
+
+function RuleList({ application, store, onToggle, onSetInterval }: RuleListProps) {
+  const config = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const settings = resolveAppSettings(config, application);
+  return (
+    <List navigationTitle={application.localizedName || application.name}>
+      {rules.map(({ name, title }) => {
+        const enabled = settings[name].enabled;
+        const accessories = enabled
+          ? [name === "maximize" ? { icon: Icon.Checkmark } : { text: `${settings[name].minutes} min` }]
+          : [];
+        return (
+          <List.Item
+            key={name}
+            id={name}
+            title={title}
+            accessories={accessories}
+            actions={
+              <ActionPanel>
+                <Action title={enabled ? `Disable ${title}` : `Enable ${title}`} onAction={() => onToggle(name)} />
+                {name !== "maximize" && (
+                  <Action.Push title="Change Interval" shortcut={{ modifiers: ["cmd"], key: "return" }}
+                    target={<IntervalList application={application} store={store} rule={name} ruleTitle={title}
+                      onSave={(minutes) => onSetInterval(name, minutes)} />} />
+                )}
+              </ActionPanel>
+            }
+          />
+        );
+      })}
+    </List>
+  );
+}
+
 export default function ManageApplications() {
   const [applications, setApplications] = useState<IdentifiedApplication[]>([]);
-  const [config, setConfig] = useState<Config>({ apps: {} });
+  const [store] = useState(createConfigStore);
+  const config = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<string>();
   const [accessibilityGranted, setAccessibilityGranted] = useState<boolean>();
@@ -131,8 +194,8 @@ export default function ManageApplications() {
       setFailure(errorMessage(configResult.reason));
     } else {
       setApplications(identifiedApplications(appResult.value));
-      setConfig(configResult.value);
-      if (Object.values(configResult.value.apps).some((settings) => settings.mode === "minimize")) {
+      store.publish(configResult.value);
+      if (Object.values(configResult.value.apps).some((settings) => settings.minimize.enabled)) {
         if (statusResult.status === "rejected") {
           await showToast({ style: Toast.Style.Failure, title: "Could Not Check Accessibility", message: errorMessage(statusResult.reason) });
         } else if (statusResult.value === false) {
@@ -160,26 +223,26 @@ export default function ManageApplications() {
     };
   }, []);
 
-  async function updateSettings(bundleId: string, change: (current: AppSettings) => Promise<AppSettings | undefined>) {
+  async function updateSettings(
+    application: IdentifiedApplication,
+    change: (current: ResolvedAppSettings) => Promise<ResolvedAppSettings>,
+  ): Promise<boolean> {
     if (busy.current) return false;
     busy.current = true;
+    const { bundleId } = application;
     try {
       const initial = await readConfig();
-      const current = initial.apps[bundleId] || defaultSettings;
-      const updated = await change(current);
-      if (!updated) return false;
+      const updated = await change(resolveAppSettings(initial, application));
       const latest = await readConfig();
-      const latestSettings = latest.apps[bundleId] || defaultSettings;
-      if (latestSettings.mode !== current.mode || latestSettings.minutes !== current.minutes) {
+      if (!sameAppSettings(appSettings(initial, bundleId), appSettings(latest, bundleId))) {
         throw new Error("This application's settings changed. Retry your action.");
       }
-      latest.apps[bundleId] = updated;
-      await writeConfig(latest);
-      if (mounted.current) setConfig(latest);
+      const next = { apps: { ...latest.apps, [bundleId]: updated } };
+      await writeConfig(next);
+      if (mounted.current) store.publish(next);
       return true;
     } catch (error) {
       if (mounted.current) {
-        setFailure(`Could not update application settings: ${errorMessage(error)}`);
         await showToast({ style: Toast.Style.Failure, title: "Could Not Update Settings", message: errorMessage(error) });
       }
       return false;
@@ -188,22 +251,22 @@ export default function ManageApplications() {
     }
   }
 
-  async function cycleMode(bundleId: string) {
-    await updateSettings(bundleId, async (current) => {
-      const mode = nextMode(current.mode);
-      if (mode === "minimize" && !(await requestAccessibilityStatus()) && mounted.current) {
+  async function toggle(application: IdentifiedApplication, rule: RuleName) {
+    await updateSettings(application, async (current) => {
+      const updated = toggleRule(current, rule);
+      if (rule === "minimize" && updated.minimize.enabled && !(await requestAccessibilityStatus()) && mounted.current) {
         await showToast({
           style: Toast.Style.Failure,
           title: "Accessibility Permission Required",
           message: "Auto Minimize is selected, but needs permission to work.",
         });
       }
-      return { ...current, mode };
+      return updated;
     });
   }
 
-  async function setDuration(bundleId: string, minutes: number): Promise<boolean> {
-    return updateSettings(bundleId, async (current) => ({ ...current, minutes }));
+  function setDuration(application: IdentifiedApplication, rule: TimedRuleName, minutes: number): Promise<boolean> {
+    return updateSettings(application, async (current) => setRuleInterval(current, rule, minutes));
   }
 
   async function askForAccessibility() {
@@ -232,7 +295,7 @@ export default function ManageApplications() {
   return (
     <List isLoading={loading} searchBarPlaceholder="Search applications...">
       {applications.map((application) => {
-        const settings = config.apps[application.bundleId] || defaultSettings;
+        const summary = formatSummary(resolveAppSettings(config, application));
         return (
           <List.Item
             key={application.bundleId}
@@ -240,14 +303,12 @@ export default function ManageApplications() {
             title={application.localizedName || application.name}
             keywords={[application.name, application.bundleId]}
             icon={{ fileIcon: application.path }}
-            accessories={settings.mode === "none" ? [] : [
-              { text: settings.mode === "quit" ? "Auto Quit" : settings.mode === "minimize" ? "Auto Minimize" : "Auto Open" },
-              { text: `${settings.minutes} min` },
-            ]}
+            accessories={summary ? [{ text: summary }] : []}
             actions={
               <ActionPanel>
-                <Action title={modeAction(settings.mode)} onAction={() => cycleMode(application.bundleId)} />
-                <Action.Push title="Change Interval" target={<IntervalList application={application.localizedName || application.name} current={settings.minutes} onSave={(minutes) => setDuration(application.bundleId, minutes)} />} />
+                <Action.Push title="Manage Application" target={<RuleList application={application} store={store}
+                  onToggle={(rule) => toggle(application, rule)}
+                  onSetInterval={(rule, minutes) => setDuration(application, rule, minutes)} />} />
                 {accessibilityGranted !== true && <Action title="Request Accessibility Permission" onAction={askForAccessibility} />}
               </ActionPanel>
             }

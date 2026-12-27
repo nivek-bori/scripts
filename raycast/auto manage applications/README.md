@@ -1,7 +1,7 @@
 # Auto Manage Applications
 
-- **Purpose** Automatically quit or minimize explicitly configured applications after they have remained in the background for a chosen duration, or hidden-launch them after they have been absent for that duration.
-- **Requirements** macOS, Raycast, Swift command-line tools, and Accessibility permission for minimizing windows.
+- **Purpose** Set independent background timers for Auto Quit and Auto Minimize, an absence timer for Auto Open, and a window rule for Auto Maximize.
+- **Requirements** macOS, Raycast, and Swift command-line tools. Auto Minimize requires Accessibility permission for the helper. Auto Maximize requires Hammerspoon with the `maximize-on-launch` module loaded and Hammerspoon's own Accessibility permission.
 
 ## Build and setup
 
@@ -15,18 +15,26 @@ npm run dev
 - **Apply local updates** Run `npm run install:local` to rebuild the helper and install the extension into Raycast. `npm run build` only writes build artifacts to `dist/`; it does not update the installed extension.
 
 - Open **Auto Manage Applications** in Raycast. Its first launch installs the helper in `~/Library/Application Support/Auto Manage Applications/` and provisions a per-user LaunchAgent that starts immediately and at login. The support directory keeps its existing name so current installations and settings remain compatible. The monitor continues while the command is closed.
-- Select an application and cycle its mode through none → Auto Quit → Auto Minimize → Auto Open → none. **Change Interval** opens a chooser with each whole-minute duration from 1 through 15; the default is 15 minutes. Preferences are stored by bundle ID. Previously saved positive finite durations remain valid until replaced by a selection from the new chooser.
-- **Auto Open** Hidden-launches an application after it has been absent for its selected interval. An already-running application is never reopened or activated. The launch requests no activation, hidden state, no addition to Recents, and no startup windows; applications control their own startup UI and may ignore the no-window request.
 - **Accessibility** Auto Minimize requests permission through macOS. Approve the installed helper in System Settings → Privacy & Security → Accessibility. A prompt does not itself imply approval; check the command's status after granting access. Replacing the helper may require granting permission again.
 - The installed helper supports `--accessibility-status` and `--request-accessibility`. Each prints `true` or `false` and exits successfully; the latter may show the macOS permission prompt. Running it without arguments starts the monitor.
+
+## Raycast controls
+
+- **Enter on an app** Opens Auto Quit, Auto Minimize, Auto Open, and Auto Maximize in that order. The application list summarizes enabled rules, for example `Auto minimize 5min, quit 30min, maximize`.
+- **Enter on a rule** Toggles it in place. Enabled timed rules show their interval and enabled Auto Maximize shows a checkmark. Each timed rule retains its last saved interval while disabled.
+- **Quit and Open** Toggling either sets the other to the opposite state. Turning Quit off enables Open, and turning Open off enables Quit. Both may start disabled in the configuration. Once either is toggled, exactly one stays enabled through these controls.
+- **Cmd+Enter on a timed rule** Opens **Change Interval**, even while that rule is disabled. Choose 1–15 whole minutes or keep the current value if it falls outside those choices. A successful save returns to the rule list. The default for each timed rule is 15 minutes.
 
 ## Timing and safety
 
 - **Foreground** A foreground application never accumulates background time. Leaving the foreground starts a fresh interval for that process; each process is tracked separately.
-- **Resets** A launch, service restart, system wake, unknown foreground application (Quit/Minimize only), or lost/invalid configuration starts a fresh interval rather than using stale time. A change to an application's mode or duration resets its timers without resetting unaffected applications. Exited processes are discarded; Auto Open tracks absence independently by bundle ID.
+- **Independent timers** Changing an enabled flag or duration resets the affected rule's timer. An unchanged sibling rule keeps its timer. When Minimize and Quit are both due for one process, Minimize is attempted first.
+- **Resets** Process launch, service restart, system wake, and unavailable or invalid configuration start fresh intervals. An unknown foreground application resets the Quit and Minimize timers. Exited processes are discarded.
 - **Actions** Before acting, the helper checks the current file, process identity, settings, and foreground application again. Quit uses macOS's graceful termination request, never force quit. Minimize uses Accessibility on application windows and never falls back to quitting.
+- **Auto Open** Tracks absence by bundle ID and requests a hidden, nonactivating launch after the saved interval. It skips running apps. The launch requests no Recents entry or startup windows. Apps control their startup UI and may open windows anyway.
+- **Auto Maximize** Hammerspoon maximizes eligible windows when they open, including when an application launches. It waits briefly for layout to settle and keeps each window in the normal desktop space. When the module loads, it also processes eligible existing windows. Edits apply to future window events.
 - **Failures** A failed minimize is logged and retried at most once per minute while the process remains inactive. A failed quit is logged and is not repeated until a new inactive interval. A failed Auto Open launch is logged and retried no faster than once per selected interval, with a one-minute minimum. Errors are written to `~/Library/Application Support/Auto Manage Applications/monitor.log` by the LaunchAgent.
-- **Scope** Only bundle IDs with an active mode are eligible, including Raycast or the helper only if explicitly configured. The helper cannot manage a process whose bundle ID or launch time is unavailable. Some applications or windows may refuse termination or minimization; permission, app-specific behavior, and unsaved-document dialogs can prevent completion.
+- **Scope** The Swift helper runs enabled timed rules for configured bundle IDs. Quit and Minimize require a process with an identifiable bundle ID and launch time. Permissions, app behavior, and unsaved-document dialogs can prevent completion.
 
 ## Configuration
 
@@ -35,21 +43,31 @@ The fixed UTF-8 file `~/Library/Application Support/Auto Manage Applications/con
 ```json
 {
   "apps": {
-    "com.example.app": { "mode": "minimize", "minutes": 15 }
+    "com.example.app": {
+      "quit": { "enabled": true, "minutes": 30 },
+      "minimize": { "enabled": true, "minutes": 5 },
+      "open": { "enabled": false, "minutes": 15 },
+      "maximize": { "enabled": true }
+    }
   }
 }
 ```
 
-- Modes are `none`, `quit`, `minimize`, and `open`; durations can be any positive finite number of minutes, including fractions, up to `Double.greatestFiniteMagnitude / 60` so conversion to seconds stays finite. Historical durations remain valid. Missing entries mean none with a 15-minute default.
-- Writers must replace the file atomically. A missing, malformed, incomplete, or changing file pauses actions and clears existing intervals. Valid updates retain timers for applications whose settings did not change; the file stamp is checked again before each action.
+- **Timed rules** Each app entry requires three timed rules. Durations may be any positive finite number of minutes, including fractions, up to `Double.greatestFiniteMagnitude / 60`. Quit and Open may both be disabled. A file that enables both is invalid. Missing apps start with all timed rules disabled and 15 minutes per rule.
+- **Legacy entries** An older `{ "mode": "minimize", "minutes": 30 }` entry loads with Minimize enabled and 30 minutes saved for all three timed rules. Legacy `quit` and `open` enable only their named rule, and `none` leaves all timed rules disabled. Old and new entries can coexist for different apps in one file. Opening the command leaves the file untouched. Saving an edit writes the timed-rule format and preserves entries for unlisted apps.
+- **Maximize fallback** An absent app entry or omitted `maximize` uses exact app names: Blob, Notion, Dia, Whiteboard, and Grok Build. An explicit `maximize.enabled` overrides that fallback. Editing an app saves its effective Maximize choice explicitly.
+- **File handling** Raycast writes via atomic file replacement. A missing, malformed, incomplete, or changing file pauses the Swift helper's actions and clears its intervals. The helper rechecks the file stamp before acting.
 
 ## Focused tests
 
-Run the standalone pure timing and configuration checks without launching the monitor or acting on applications:
+Run the configuration, Raycast action, and standalone Swift timing checks without launching the monitor:
 
 ```bash
+node --test tests/config.test.cjs tests/ui.test.cjs
+./node_modules/.bin/tsc --noEmit
+python3 tests/maximize_test.py
 swiftc swift/TimingEngine.swift swift/Configuration.swift tests/main.swift -o "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
 "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
 ```
 
-The checks cover fractional and arbitrary durations, numeric limits, foreground transitions, independent processes, settings changes, missing or invalid configuration, retries, process exit and PID reuse, restarts, wake-style resets, Auto Open absence intervals, running-app exclusion, and launch retry spacing. They do not verify the Raycast interface, the actual permission prompt, or live application actions.
+The Raycast checks use a scratch config and exercise action props and navigation with mocks. The Python test uses the installed Hammerspoon LuaSkin library to run the maximize module with mocked Hammerspoon APIs. Native Raycast rendering, macOS prompts, and live window actions require separate testing.

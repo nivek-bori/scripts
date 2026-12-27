@@ -10,7 +10,7 @@ final class Monitor {
     private var pendingOpens: Set<String> = []
     private var stamp: FileStamp?
     private var invalidReported = false
-    private var loggedFailures: Set<ProcessIdentity> = []
+    private var loggedFailures: Set<ProcessRuleKey> = []
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
     private var sleeping = false
@@ -21,7 +21,9 @@ final class Monitor {
             if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                let identity = Self.identity(app) {
                 self?.engine.activated(identity)
-                self?.loggedFailures.remove(identity)
+                for mode in ProcessMode.allCases {
+                    self?.loggedFailures.remove(ProcessRuleKey(identity: identity, mode: mode))
+                }
             }
             self?.tick()
         })
@@ -90,7 +92,7 @@ final class Monitor {
             return ManagedProcess(identity: identity, bundleID: bundleID)
         }
         let live = Set(processes.map(\.identity))
-        loggedFailures.formIntersection(live)
+        loggedFailures = loggedFailures.filter { live.contains($0.identity) }
         let now = ProcessInfo.processInfo.systemUptime
         engine.synchronize(processes: processes, settings: configuration.apps,
                            frontmostPID: workspace.frontmostApplication?.processIdentifier, now: now)
@@ -100,15 +102,14 @@ final class Monitor {
             openApplication(action, stamp: tickStamp)
         }
         for action in engine.dueActions(now: now) {
-            guard stillEligible(action, stamp: tickStamp) else { continue }
-            let succeeded = perform(action, stamp: tickStamp)
-            engine.record(action, succeeded: succeeded || action.settings.mode == .quit,
+            guard let succeeded = perform(action, stamp: tickStamp) else { continue }
+            engine.record(action, succeeded: succeeded || action.mode == .quit,
                           now: ProcessInfo.processInfo.systemUptime)
             if succeeded {
-                loggedFailures.remove(action.identity)
-            } else if loggedFailures.insert(action.identity).inserted {
-                let suffix = action.settings.mode == .minimize ? "; will retry while it remains inactive." : "."
-                log("Could not \(action.settings.mode.rawValue) \(action.bundleID)\(suffix)")
+                loggedFailures.remove(action.key)
+            } else if loggedFailures.insert(action.key).inserted {
+                let suffix = action.mode == .minimize ? "; will retry while it remains inactive." : "."
+                log("Could not \(action.mode.rawValue) \(action.bundleID)\(suffix)")
             }
         }
     }
@@ -116,7 +117,7 @@ final class Monitor {
     private func openApplication(_ action: DueOpen, stamp expectedStamp: FileStamp) {
         guard !sleeping, !pendingOpens.contains(action.bundleID),
               let (configuration, currentStamp) = currentConfiguration(), currentStamp == expectedStamp,
-              configuration.apps[action.bundleID] == action.settings,
+              configuration.apps[action.bundleID]?.open == action.settings,
               openEngine.dueActions(now: ProcessInfo.processInfo.systemUptime).contains(action),
               !workspace.runningApplications.contains(where: { !$0.isTerminated && $0.bundleIdentifier == action.bundleID }) else { return }
         openEngine.recordAttempt(action, now: ProcessInfo.processInfo.systemUptime)
@@ -143,6 +144,8 @@ final class Monitor {
                 guard let self else { return }
                 self.pendingOpens.remove(action.bundleID)
                 if let error { self.log("Could not open \(action.bundleID): \(error.localizedDescription)") }
+                guard !self.sleeping, let (configuration, _) = self.currentConfiguration(),
+                      configuration.apps[action.bundleID]?.open == action.settings else { return }
                 // Rate-limit from completion too, including launches that fail slowly.
                 self.openEngine.recordAttempt(action, now: ProcessInfo.processInfo.systemUptime)
             }
@@ -151,8 +154,8 @@ final class Monitor {
 
     private func stillEligible(_ action: DueAction, stamp expectedStamp: FileStamp) -> Bool {
         guard let (configuration, currentStamp) = currentConfiguration(), currentStamp == expectedStamp,
-              configuration.apps[action.bundleID] == action.settings,
-              engine.dueActions(now: ProcessInfo.processInfo.systemUptime).contains(action),
+              configuration.apps[action.bundleID]?[action.mode] == action.settings,
+              engine.isDue(action, now: ProcessInfo.processInfo.systemUptime),
               let frontmost = workspace.frontmostApplication,
               frontmost.processIdentifier != action.identity.pid,
               let app = NSRunningApplication(processIdentifier: action.identity.pid),
@@ -160,11 +163,12 @@ final class Monitor {
         return true
     }
 
-    private func perform(_ action: DueAction, stamp: FileStamp) -> Bool {
-        guard stillEligible(action, stamp: stamp) else { return false }
-        switch action.settings.mode {
+    private func perform(_ action: DueAction, stamp: FileStamp) -> Bool? {
+        guard stillEligible(action, stamp: stamp) else { return nil }
+        switch action.mode {
         case .quit:
-            guard let app = NSRunningApplication(processIdentifier: action.identity.pid) else { return false }
+            guard let app = NSRunningApplication(processIdentifier: action.identity.pid),
+                  Self.identity(app) == action.identity else { return nil }
             return app.terminate()
         case .minimize:
             guard AXIsProcessTrusted() else { return false }
@@ -174,14 +178,12 @@ final class Monitor {
                   let windows = value as? [AXUIElement] else { return false }
             var succeeded = true
             for window in windows {
-                guard stillEligible(action, stamp: stamp) else { return false }
+                guard stillEligible(action, stamp: stamp) else { return nil }
                 if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) != .success {
                     succeeded = false
                 }
             }
             return succeeded
-        case .none, .open:
-            return false
         }
     }
 }

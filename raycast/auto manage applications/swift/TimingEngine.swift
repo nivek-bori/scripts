@@ -1,30 +1,7 @@
 import Foundation
 
-enum ManagementMode: String, Decodable {
-    case none, quit, minimize, open
-}
-
-struct AppSettings: Decodable, Equatable {
-    let mode: ManagementMode
-    let minutes: Double
-
-    private enum CodingKeys: String, CodingKey {
-        case mode, minutes
-    }
-
-    init(mode: ManagementMode, minutes: Double) {
-        self.mode = mode
-        self.minutes = minutes
-    }
-
-    init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        mode = try values.decode(ManagementMode.self, forKey: .mode)
-        minutes = try values.decode(Double.self, forKey: .minutes)
-        guard minutes.isFinite, minutes > 0, minutes <= Double.greatestFiniteMagnitude / 60 else {
-            throw DecodingError.dataCorruptedError(forKey: .minutes, in: values, debugDescription: "Invalid duration")
-        }
-    }
+enum ProcessMode: String, CaseIterable {
+    case minimize, quit
 }
 
 struct ProcessIdentity: Hashable {
@@ -37,33 +14,45 @@ struct ManagedProcess {
     let bundleID: String
 }
 
+struct ProcessRuleKey: Hashable {
+    let identity: ProcessIdentity
+    let mode: ProcessMode
+}
+
 struct DueAction: Equatable {
     let identity: ProcessIdentity
     let bundleID: String
-    let settings: AppSettings
+    let mode: ProcessMode
+    let settings: TimedRule
+
+    var key: ProcessRuleKey { ProcessRuleKey(identity: identity, mode: mode) }
 }
 
 struct TimingEngine {
     private struct State {
         let bundleID: String
-        let settings: AppSettings
-        var backgroundSince: TimeInterval?
+        let settings: TimedRule
+        let backgroundSince: TimeInterval
         var completed = false
         var retryAt: TimeInterval?
+
+        func isDue(now: TimeInterval) -> Bool {
+            guard !completed, now >= backgroundSince,
+                  now - backgroundSince >= settings.minutes * 60 else { return false }
+            return retryAt.map { now >= $0 } ?? true
+        }
     }
 
-    private var states: [ProcessIdentity: State] = [:]
+    private var states: [ProcessRuleKey: State] = [:]
 
     mutating func reset() {
         states.removeAll()
     }
 
     mutating func activated(_ identity: ProcessIdentity) {
-        guard var state = states[identity] else { return }
-        state.backgroundSince = nil
-        state.completed = false
-        state.retryAt = nil
-        states[identity] = state
+        for mode in ProcessMode.allCases {
+            states.removeValue(forKey: ProcessRuleKey(identity: identity, mode: mode))
+        }
     }
 
     mutating func synchronize(
@@ -77,63 +66,70 @@ struct TimingEngine {
             return
         }
 
-        var next: [ProcessIdentity: State] = [:]
-        for process in processes {
-            guard let configured = settings[process.bundleID], (configured.mode == .quit || configured.mode == .minimize) else { continue }
-            var state: State
-            if let existing = states[process.identity], existing.bundleID == process.bundleID, existing.settings == configured {
-                state = existing
-            } else {
-                state = State(bundleID: process.bundleID, settings: configured, backgroundSince: nil)
+        var next: [ProcessRuleKey: State] = [:]
+        for process in processes where process.identity.pid != frontmostPID {
+            guard let configured = settings[process.bundleID] else { continue }
+            for mode in ProcessMode.allCases {
+                let rule = configured[mode]
+                guard rule.enabled else { continue }
+                let key = ProcessRuleKey(identity: process.identity, mode: mode)
+                if let existing = states[key], existing.bundleID == process.bundleID,
+                   existing.settings == rule, now >= existing.backgroundSince {
+                    next[key] = existing
+                } else {
+                    next[key] = State(bundleID: process.bundleID, settings: rule, backgroundSince: now)
+                }
             }
-            if process.identity.pid == frontmostPID {
-                state.backgroundSince = nil
-                state.completed = false
-                state.retryAt = nil
-            } else if state.backgroundSince.map({ now < $0 }) ?? true {
-                state.backgroundSince = now
-                state.completed = false
-                state.retryAt = nil
-            }
-            next[process.identity] = state
         }
         states = next
     }
 
     func dueActions(now: TimeInterval) -> [DueAction] {
-        states.compactMap { identity, state in
-            guard let since = state.backgroundSince,
-                  !state.completed,
-                  now >= since,
-                  now - since >= state.settings.minutes * 60,
-                  state.retryAt.map({ now >= $0 }) ?? true else { return nil }
-            return DueAction(identity: identity, bundleID: state.bundleID, settings: state.settings)
+        let actions = states.compactMap { key, state -> DueAction? in
+            guard state.isDue(now: now) else { return nil }
+            return DueAction(identity: key.identity, bundleID: state.bundleID, mode: key.mode, settings: state.settings)
+        }
+        return actions.sorted { first, second in
+            if first.identity.pid != second.identity.pid { return first.identity.pid < second.identity.pid }
+            if first.identity.launchedAt != second.identity.launchedAt {
+                return first.identity.launchedAt < second.identity.launchedAt
+            }
+            return first.mode == .minimize && second.mode == .quit
         }
     }
 
+    func isDue(_ action: DueAction, now: TimeInterval) -> Bool {
+        guard let state = states[action.key], state.bundleID == action.bundleID,
+              state.settings == action.settings else { return false }
+        return state.isDue(now: now)
+    }
+
     mutating func record(_ action: DueAction, succeeded: Bool, now: TimeInterval) {
-        guard var state = states[action.identity], state.bundleID == action.bundleID,
-              state.settings == action.settings, state.backgroundSince != nil else { return }
+        let key = action.key
+        guard var state = states[key], state.bundleID == action.bundleID,
+              state.settings == action.settings else { return }
         if succeeded {
             state.completed = true
             state.retryAt = nil
         } else {
             state.retryAt = now + 60
         }
-        states[action.identity] = state
+        states[key] = state
     }
 }
 
 // Auto Open tracks absence by bundle ID, not by a process that no longer exists.
 struct DueOpen: Equatable {
     let bundleID: String
-    let settings: AppSettings
+    let settings: TimedRule
+    let generation: UUID
 }
 
 struct OpenTimingEngine {
     private struct State {
-        let settings: AppSettings
-        var since: TimeInterval
+        let settings: TimedRule
+        let since: TimeInterval
+        let generation = UUID()
         var retryAt: TimeInterval?
     }
     private var states: [String: State] = [:]
@@ -143,11 +139,12 @@ struct OpenTimingEngine {
     mutating func synchronize(running: Set<String>, settings: [String: AppSettings]?, now: TimeInterval) {
         guard let settings else { reset(); return }
         var next: [String: State] = [:]
-        for (bundleID, configured) in settings where configured.mode == .open && !running.contains(bundleID) {
-            if let old = states[bundleID], old.settings == configured, now >= old.since {
+        for (bundleID, configured) in settings where configured.open.enabled && !running.contains(bundleID) {
+            let rule = configured.open
+            if let old = states[bundleID], old.settings == rule, now >= old.since {
                 next[bundleID] = old
             } else {
-                next[bundleID] = State(settings: configured, since: now)
+                next[bundleID] = State(settings: rule, since: now)
             }
         }
         states = next
@@ -157,12 +154,13 @@ struct OpenTimingEngine {
         states.compactMap { bundleID, state in
             guard now >= state.since, now - state.since >= state.settings.minutes * 60,
                   state.retryAt.map({ now >= $0 }) ?? true else { return nil }
-            return DueOpen(bundleID: bundleID, settings: state.settings)
+            return DueOpen(bundleID: bundleID, settings: state.settings, generation: state.generation)
         }
     }
 
     mutating func recordAttempt(_ action: DueOpen, now: TimeInterval) {
-        guard let state = states[action.bundleID], state.settings == action.settings else { return }
+        guard let state = states[action.bundleID], state.settings == action.settings,
+              state.generation == action.generation else { return }
         // Keep legacy fractional intervals compatible, but never retry faster than a minute.
         states[action.bundleID]?.retryAt = now + max(60, action.settings.minutes * 60)
     }
