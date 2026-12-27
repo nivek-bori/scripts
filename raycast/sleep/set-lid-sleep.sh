@@ -6,9 +6,10 @@ state_dir="$HOME/Library/Application Support/Raycast Lid Sleep"
 deadline_file="$state_dir/sleep-deadline"
 pid_file="${TMPDIR:-/tmp}/raycast-coffee-caffeinate.pid"
 duration=0
+mode=${1:-}
 
-case "${1:-}" in
-  1)
+case "$mode" in
+  1|display)
     if [[ -n "${2:-}" || -n "${3:-}" ]]; then
       hours=${2:-0}
       minutes=${3:-0}
@@ -26,18 +27,26 @@ case "${1:-}" in
         exit 2
       fi
     fi
-    success_message='Sleep prevented until stopped.'
-    service="gui/$(/usr/bin/id -u)/com.nivekbori.raycast.lid-sleep"
-    if ! /bin/launchctl kickstart -p "$service" >/dev/null 2>&1; then
-      echo 'The brightness watcher is unavailable. Run install.sh from raycast/sleep.'
-      exit 1
+    if [[ "$mode" == display ]]; then
+      if (( duration == 0 )); then
+        echo 'Enter at least one minute.'
+        exit 2
+      fi
+      success_message="Keeping Mac awake for $((duration / 3600))h $((duration / 60 % 60))m."
+    else
+      success_message='Sleep prevented until stopped.'
+      service="gui/$(/usr/bin/id -u)/com.nivekbori.raycast.lid-sleep"
+      if ! /bin/launchctl kickstart -p "$service" >/dev/null 2>&1; then
+        echo 'The brightness watcher is unavailable. Run install.sh from raycast/sleep.'
+        exit 1
+      fi
     fi
     ;;
   0)
     success_message='Normal macOS sleep policy restored.'
     ;;
   *)
-    echo 'Expected 0 or 1 for disablesleep.' >&2
+    echo 'Expected 0, 1, or display.' >&2
     exit 2
     ;;
 esac
@@ -52,11 +61,12 @@ fi
 previous_pid=''
 if [[ -f "$pid_file" ]]; then previous_pid=$(<"$pid_file"); fi
 stop_previous_timer() {
-  [[ $previous_pid =~ ^[1-9][0-9]*$ ]] || return 0
+  local pid=${1:-$previous_pid}
+  [[ $pid =~ ^[1-9][0-9]*$ ]] || return 0
   local command
-  command=$(/bin/ps -ww -o command= -p "$previous_pid") || return 0
-  if [[ $command =~ ^/usr/bin/caffeinate\ -(dims|ims)(\ -t\ [0-9]+)?$ ]]; then
-    kill "$previous_pid" 2>/dev/null || true
+  command=$(/bin/ps -ww -o command= -p "$pid") || return 0
+  if [[ $command =~ ^/usr/bin/caffeinate\ (-(dims|ims)(\ -t\ [0-9]+)?|-i\ -t\ [0-9]+)$ ]]; then
+    kill "$pid" 2>/dev/null || true
   fi
 }
 
@@ -79,19 +89,79 @@ write_deadline() {
   return 1
 }
 
-if [[ "$1" == 1 ]]; then
-  # Stage the replacement while the old session and its deadline are still valid.
+change_setting() {
+  /usr/bin/sudo -n -- /usr/bin/pmset -a disablesleep "$1" 2>/dev/null ||
+    /usr/bin/osascript -e "do shell script \"/usr/bin/pmset -a disablesleep $1\" with administrator privileges"
+}
+
+verify_setting() {
+  local attempt
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    if [[ "$(read_setting)" == "$1" ]]; then return 0; fi
+    /bin/sleep 0.1
+  done
+  return 1
+}
+
+timer_running() {
+  local command
+  command=$(/bin/ps -ww -o command= -p "$new_pid") || return 1
+  [[ "$command" == "/usr/bin/caffeinate ${args[*]}" ]] && kill -0 "$new_pid" 2>/dev/null
+}
+
+previous_setting=$(read_setting)
+if [[ "$previous_setting" != 0 && "$previous_setting" != 1 ]]; then
+  echo 'Could not read the macOS sleep setting.'
+  exit 1
+fi
+previous_deadline=''
+if [[ -f "$deadline_file" ]]; then previous_deadline=$(<"$deadline_file"); fi
+policy_attempted=0
+deadline_changed=0
+new_pid=''
+pending_file=''
+rollback() {
+  local status=$?
+  if (( policy_attempted )) && [[ "$(read_setting)" != "$previous_setting" ]]; then
+    if ! change_setting "$previous_setting" || ! verify_setting "$previous_setting"; then
+      echo 'Could not restore the previous macOS sleep setting; the previous session metadata was retained.' >&2
+      status=1
+    fi
+  fi
+  if (( deadline_changed )) && ! write_deadline "$previous_deadline"; then
+    echo 'Could not restore the previous sleep deadline.' >&2
+    status=1
+  fi
+  if [[ -n "$new_pid" ]]; then stop_previous_timer "$new_pid"; fi
+  if [[ -n "$pending_file" ]]; then /bin/rm -f "$pending_file"; fi
+  exit "$status"
+}
+trap rollback EXIT
+
+if [[ "$mode" != 0 ]]; then
   pending_file=$(/usr/bin/mktemp "$pid_file.XXXXXX")
-  new_pid=''
-  trap '[[ -z "$new_pid" ]] || kill "$new_pid" 2>/dev/null || true; /bin/rm -f "$pending_file"' EXIT
   args=(-ims)
+  if [[ "$mode" == display ]]; then args=(-i); fi
   if (( duration > 0 )); then args+=(-t "$duration"); fi
   /usr/bin/nohup /usr/bin/caffeinate "${args[@]}" 9>&- </dev/null >/dev/null 2>&1 &
   new_pid=$!
   printf '%s\n' "$new_pid" > "$pending_file"
+  started=0
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    /bin/sleep 0.05
+    if timer_running; then started=1; break; fi
+    if ! kill -0 "$new_pid" 2>/dev/null; then break; fi
+  done
+  if (( !started )); then
+    echo 'Could not start the keep-awake timer (nohup/caffeinate).'
+    exit 1
+  fi
 fi
 
-if (( duration > 0 )); then
+target_setting=0
+if [[ "$mode" == 1 ]]; then target_setting=1; fi
+
+if [[ "$mode" == 1 ]] && (( duration > 0 )); then
   if ! /usr/bin/sudo -n -k -l -- /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1; then
     echo 'A timer requires passwordless permission to allow sleep.'
     exit 1
@@ -101,39 +171,45 @@ if (( duration > 0 )); then
     exit 1
   fi
 
-  previous_deadline=''
-  if [[ -f "$deadline_file" ]]; then previous_deadline=$(<"$deadline_file"); fi
-  # Record the reset before enabling the override so a stopped command can still expire.
+  deadline_changed=1
   write_deadline "$deadline"
+  policy_attempted=1
   if ! /usr/bin/sudo -n -k -- /usr/bin/pmset -a disablesleep 1; then
-    write_deadline "$previous_deadline"
     echo 'A timer requires passwordless permission to prevent sleep.'
     exit 1
   fi
   success_message="Sleep prevented for $((duration / 3600))h $((duration / 60 % 60))m."
-elif [[ "$(read_setting)" != "$1" ]] &&
-     ! /usr/bin/sudo -n -- /usr/bin/pmset -a disablesleep "$1" 2>/dev/null &&
-     ! /usr/bin/osascript -e "do shell script \"/usr/bin/pmset -a disablesleep $1\" with administrator privileges"; then
-  echo 'Could not change the macOS sleep setting.'
+elif [[ "$previous_setting" != "$target_setting" ]]; then
+  policy_attempted=1
+  if ! change_setting "$target_setting"; then
+    echo 'Could not change the macOS sleep setting.'
+    exit 1
+  fi
+fi
+
+if ! verify_setting "$target_setting"; then
+  echo "Could not verify SleepDisabled=$target_setting with pmset."
+  exit 1
+fi
+if [[ "$mode" != 0 ]] && ! timer_running; then
+  echo 'The keep-awake timer exited before the session could be started.'
+  exit 1
+fi
+if [[ "$mode" == display ]] && ! /usr/bin/pmset displaysleepnow; then
+  echo 'macOS could not put the display to sleep.'
   exit 1
 fi
 
-for ((attempt = 0; attempt < 20; attempt++)); do
-  if [[ "$(read_setting)" == "$1" ]]; then
-    /bin/rm -f "$state_dir/phone-sleep-enabled" "$state_dir/phone-sleep-owned"
-    if (( duration == 0 )); then write_deadline ''; fi
-    if [[ "$1" == 1 ]]; then
-      /bin/mv -f "$pending_file" "$pid_file"
-      trap - EXIT
-    else
-      /bin/rm -f "$pid_file"
-    fi
-    stop_previous_timer
-    echo "$success_message"
-    exit 0
-  fi
-  /bin/sleep 0.1
-done
-
-echo "Could not verify SleepDisabled=$1 with pmset."
-exit 1
+if [[ "$mode" != 1 ]] || (( duration == 0 )); then
+  deadline_changed=1
+  write_deadline ''
+fi
+if [[ "$mode" == 0 ]]; then
+  /bin/rm -f "$pid_file"
+else
+  /bin/mv -f "$pending_file" "$pid_file"
+fi
+trap - EXIT
+stop_previous_timer
+/bin/rm -f "$state_dir/phone-sleep-enabled" "$state_dir/phone-sleep-owned"
+echo "$success_message"

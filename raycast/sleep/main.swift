@@ -55,6 +55,30 @@ private func setSleepDisabled(_ disabled: Bool, domain: io_service_t) throws {
     }
 }
 
+private func requestDisplaySleep(domain: io_service_t) -> Bool {
+    let command = Process()
+    command.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+    command.arguments = ["displaysleepnow"]
+    command.standardInput = FileHandle.nullDevice
+    command.standardOutput = FileHandle.nullDevice
+    command.standardError = FileHandle.nullDevice
+    guard readPowerFlag(domain, "SleepDisabled") == true,
+          readPowerFlag(domain, kAppleClamshellStateKey) == false else { return false }
+    do {
+        try command.run()
+    } catch {
+        log.error("Could not launch pmset displaysleepnow: \(error.localizedDescription)")
+        return false
+    }
+    command.waitUntilExit()
+    guard command.terminationReason == .exit, command.terminationStatus == 0 else {
+        log.error("pmset displaysleepnow failed with status \(command.terminationStatus)")
+        return false
+    }
+    log.info("pmset accepted the display sleep request")
+    return true
+}
+
 private func presenceActions(
     files: PresenceFiles, domain: io_service_t, requestSleep: @escaping () -> Bool
 ) -> PresenceActions {
@@ -62,7 +86,8 @@ private func presenceActions(
         ownsOverride: { files.ownsOverride }, recordOwnership: files.recordOwnership,
         clearOwnership: files.clearOwnership, sleepDisabled: { readPowerFlag(domain, "SleepDisabled") },
         lidClosed: { readPowerFlag(domain, kAppleClamshellStateKey) },
-        setSleepDisabled: { try setSleepDisabled($0, domain: domain) }, requestSleep: requestSleep
+        setSleepDisabled: { try setSleepDisabled($0, domain: domain) }, requestSleep: requestSleep,
+        requestDisplaySleep: { requestDisplaySleep(domain: domain) }
     )
 }
 

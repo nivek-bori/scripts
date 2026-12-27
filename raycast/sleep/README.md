@@ -1,6 +1,8 @@
 # Phone-aware lid sleep
 
-With the lid closed, request system sleep when the iPhone is nearby, or when the Mac is on battery power and its battery is at most 20%. While the Mac is on AC power, the battery cutoff does not apply. Otherwise prevent system sleep, including lid-triggered sleep. With the lid open, never request sleep automatically. Keep-awake must be armed before closing the lid to avoid racing macOS.
+With the lid closed, request system sleep when the iPhone is nearby, or when the Mac is on battery power and its battery is at most 20%. While the Mac is on AC power, the battery cutoff does not apply. Otherwise prevent system sleep, including lid-triggered sleep. With the lid open, never request system sleep automatically. Keep-awake must be armed before closing the lid to avoid racing macOS.
+
+When automatic prevention successfully starts with the lid open, the watcher requests display sleep once using `pmset displaysleepnow`. This request can also affect attached displays. Keyboard or mouse activity wakes the display normally, and the watcher leaves it awake while the same override remains active. The Mac stays awake throughout.
 
 Nearby means a fresh positive from either sensor:
 
@@ -32,6 +34,14 @@ The executable remains accessible at `~/Library/Application Support/Raycast Lid 
 Here `DIRECTORY` is `~/Library/Application Support/Raycast Lid Sleep` expanded to an absolute path. macOS may ask for Bluetooth and Local Network permission for Phone Sleep.
 
 Manual Raycast **Prevent Sleep** and **Allow Sleep** pause the automatic rule after their requested change succeeds. Re-enable the automatic rule explicitly to resume it. Existing manual deadlines retain their behavior.
+
+Manual **Prevent Sleep** keeps the Mac awake while allowing the display to follow its normal timeout.
+
+**Prevent Sleep** requires the installed watcher and permission to change `pmset -a disablesleep`; timed sessions require passwordless permission for both `0` and `1`. **Feign Sleep** requires a positive duration, sleeps the display, and prevents idle system sleep without requiring the watcher. Switching from Prevent Sleep to Feign Sleep restores normal system sleep policy, which may require administrator permission; Feign Sleep does not prevent lid-triggered sleep.
+
+These commands share one timer: a successful replacement stops the previous timer, and **Allow Sleep** cancels either mode. A failed replacement retains the previous PID and deadline and attempts to restore the previous power setting; a failed restoration is reported explicitly. Background startup is checked before replacement, but a later process crash cannot be prevented. Timers started by older, untracked versions of Feign Sleep cannot be recovered automatically.
+
+Run the mocked lifecycle tests with `node --test raycast/sleep/tests/timer-lifecycle.test.cjs` from the repository root. The tests replace power commands and signals and use temporary session files and the system file lock; they do not change live power settings.
 
 ## Recovery and boundaries
 
