@@ -1,4 +1,4 @@
-import { Action, ActionPanel, Application, Detail, getApplications, Icon, List, showToast, Toast, useNavigation } from "@raycast/api";
+import { Action, ActionPanel, Application, Color, Detail, getApplications, Icon, List, showToast, Toast, useNavigation } from "@raycast/api";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   appSettings, Config, formatSummary, intervalChoices, readConfig, ResolvedAppSettings, resolveAppSettings,
@@ -92,7 +92,7 @@ function RuleList({ application, store, onToggle, onSetInterval }: RuleListProps
       {rules.map(({ name, title }) => {
         const enabled = settings[name].enabled;
         const accessories = enabled
-          ? [name === "maximize" ? { icon: Icon.Checkmark } : { text: `${settings[name].minutes} min` }]
+          ? [name === "maximize" ? { icon: { source: Icon.Checkmark, tintColor: Color.Green } } : { text: `${settings[name].minutes} min` }]
           : [];
         return (
           <List.Item

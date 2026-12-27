@@ -89,6 +89,7 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
     Detail: "detail",
     List: Object.assign(function List() {}, { Item: "item" }),
     Icon: { Checkmark: "native-checkmark" },
+    Color: { Green: "green" },
     Toast: { Style: { Failure: "failure", Success: "success" } },
     getApplications: async () => [application],
     showToast: async (toast) => { toasts.push(toast); },
@@ -149,7 +150,7 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
   assert.deepEqual(accessories("quit"), [{ text: "30 min" }]);
   assert.deepEqual(accessories("minimize"), [{ text: "5 min" }]);
   assert.deepEqual(accessories("open"), []);
-  assert.deepEqual(accessories("maximize"), [{ icon: raycast.Icon.Checkmark }]);
+  assert.deepEqual(accessories("maximize"), [{ icon: { source: raycast.Icon.Checkmark, tintColor: raycast.Color.Green } }]);
   assert.equal(actions(row("maximize")).length, 1);
   const quitPicker = shortcut("quit");
   assert.equal(quitPicker.tree.props.navigationTitle, "Change Interval: Localized Blob — Auto Quit");
