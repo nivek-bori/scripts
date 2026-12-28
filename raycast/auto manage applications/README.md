@@ -66,8 +66,12 @@ Run the configuration, Raycast action, and standalone Swift timing checks withou
 node --test tests/config.test.cjs tests/ui.test.cjs
 ./node_modules/.bin/tsc --noEmit
 python3 tests/maximize_test.py
-swiftc swift/TimingEngine.swift swift/Configuration.swift tests/main.swift -o "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
+swiftc swift/TimingEngine.swift swift/Configuration.swift swift/ScreenOffPolicy.swift swift/Monitor.swift tests/main.swift -o "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
 "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
 ```
 
 The Raycast checks use a scratch config and exercise action props and navigation with mocks. The Python test uses the installed Hammerspoon LuaSkin library to run the maximize module with mocked Hammerspoon APIs. Native Raycast rendering, macOS prompts, and live window actions require separate testing.
+
+## Screen-off cleanup
+
+An optional screen-off policy can request graceful termination of Dia, Notion, Whiteboard, MyDay, Spotify, Finder, Messages and Obsidian when all online displays go to sleep. Apps stay closed after wake. Selected IDs remain suppressed from Auto Open until they activate while screens are awake. Zoom, OBS and Blob are excluded. See [screen-off cleanup](../../docs/screen-off-app-cleanup.md) for configuration, limits and verification details.
