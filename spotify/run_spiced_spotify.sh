@@ -72,7 +72,8 @@ run_spicetify_setup() {
     theme_dir="$spicetify_dir/Themes/$theme_name"
 
     spotify_path=$(spicetify config spotify_path | tail -n 1)
-    if [[ -z "$spotify_path" || "$spotify_path" != /*/Spotify.app/Contents/Resources ]]; then
+    configured_spotify_path=$spotify_path
+    if [[ "$spotify_path" != /*/Spotify.app/Contents/Resources || ! -d "$spotify_path" ]]; then
         spotify_path=/Applications/Spotify.app/Contents/Resources
         if [[ -d "$HOME/Applications/Spotify.app" ]]; then
             spotify_path="$HOME/Applications/Spotify.app/Contents/Resources"
@@ -115,6 +116,9 @@ run_spicetify_setup() {
         done
     fi
 
+    if [[ "$spotify_path" != "$configured_spotify_path" ]]; then
+        spicetify config spotify_path "$spotify_path"
+    fi
     if [[ -d "$spotify_bundle" ]]; then
         if [[ ! -f "$apps_dir/xpui.spa" ]]; then
             hold_spotx_backups

@@ -25,6 +25,8 @@ run_spotx() {
 }
 STUB
 sed -e "s|source \"\$script_dir/run_spotify.sh\"|source \"\$fixture/run_spotify.sh\"|" \
+    -e 's|spotify_path=/Applications/Spotify.app/Contents/Resources|spotify_path="$fixture/Spotify.app/Contents/Resources"|' \
+    -e 's|"$HOME/Applications/Spotify.app"|"$fixture/missing-user-app/Spotify.app"|' \
     -e "s|/usr/bin/codesign|$fixture/bin/codesign|g" "$script_dir/run_spiced_spotify.sh" > "$fixture/run_spiced_spotify.sh"
 cat > "$fixture/bin/curl" <<'STUB'
 #!/bin/bash
@@ -51,7 +53,7 @@ cat > "$fixture/bin/spicetify" <<'STUB'
 #!/bin/bash
 case "$*" in
     -c) printf '%s\n' "$fixture/config/config-xpui.ini" ;;
-    'config spotify_path') printf '%s\n' "$spotify_path" ;;
+    'config spotify_path') printf '%s\n' "${reported_spotify_path:-$spotify_path}" ;;
     *' restore'*)
         printf 'restore %s\n' "$*" >> "$fixture/cli.log"
         [[ ! -e "$spotify_path/Apps/xpui.bak" && ! -e "$spotify_path/Apps/xpui.bak.info" ]]
@@ -178,6 +180,13 @@ bash "$fixture/run_spiced_spotify.sh" default
 printf 'Passed unpacked restore without SpotX backups\n'
 
 run_case default
+: > "$fixture/cli.log"
+reported_spotify_path="$fixture/moved/Spotify.app/Contents/Resources" bash "$fixture/run_spiced_spotify.sh" default
+assert_backups
+[[ $(sed -n '1p' "$fixture/cli.log") == "config config spotify_path $spotify_path" ]]
+[[ $(sed -n '2p' "$fixture/cli.log") == 'restore -n restore' ]]
+[[ $(sed -n '3p' "$fixture/cli.log") == 'spotx '* ]]
+printf 'Passed stale Spotify path correction before restore\n'
 : > "$fixture/cli.log"
 if snapshot_mode=invalid bash "$fixture/run_spiced_spotify.sh" default > "$fixture/failure.log" 2>&1; then
     printf 'Invalid snapshot unexpectedly succeeded\n' >&2
