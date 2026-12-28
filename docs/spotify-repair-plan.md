@@ -69,6 +69,7 @@ Extend spotify/test_reload_marketplace.sh; add a narrow wrapper test only if nec
 ## Live verification
 
 - Back up the client, Spicetify configuration, and Spicetify state before testing.
+- The first live run stopped because the existing executable backup failed SpotX’s integrity check. The official executable also differed from the existing record. For this one-time recovery, verify the official Spotify 1.3.14.3042 bundle with deep, strict signature verification and check its TeamIdentifier (`2FNC3A47ZF`). Preserve the previous bundle outside the install directory, install the verified bundle, and let SpotX establish a fresh backup pair. Keep the prior integrity record and user data intact.
 - Test from the repair branch before deploying to the Raycast script directory.
 - Run Default, verify status/signature/extension files/config; open Marketplace in the desktop client and capture its rendered view.
 - Run Text UI and capture theme plus working Marketplace; repeat reload. No music retrieval/playback needed.
