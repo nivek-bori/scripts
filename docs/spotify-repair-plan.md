@@ -16,6 +16,7 @@
 - Upstream SpotX commit `99318c57109d52b75577ac16986f161c49719d9e` adds `spicy_apps()` to insert navigation/router hooks into expanded snapshots.
 - Current reload skips SpotX whenever backups exist. `run_spotx` always passes `--installmac`, preventing a version-preserving patch refresh.
 - Spicetify Restore removes the complete Apps directory and copies only `.spa` files. Protect `xpui.bak` and `xpui.bak.info` around every restore/apply.
+- Deep signing rewrites the saved `Contents/MacOS/Spotify.bak` executable and invalidates SpotX’s recorded hash. A synthetic macOS app reproduced the hash change. Signing the outer app without `--deep` preserved the backup hash and passed deep strict verification.
 
 Sources:
 - https://github.com/SpotX-Official/SpotX-Bash/commit/99318c57109d52b75577ac16986f161c49719d9e
@@ -47,7 +48,7 @@ Files: spotify/run_spotify.sh, spotify/run_spiced_spotify.sh.
 - Do not skip SpotX because backups exist. Force lets upstream validate/restore originals before applying fresh compatibility hooks.
 - Move SpotX backups aside again around `spicetify -n backup apply`, then restore them. Trap cleanup preserves backups on failure and recreates Apps if needed.
 - Enable expose_apis; preserve unrelated apps/extensions and existing removal of obsolete beautiful_lyrics.mjs alias.
-- Retain final codesign/verify/restart sequence.
+- Sign the app without `--deep` to preserve the SpotX executable backup. Verify the complete app with `codesign --verify --deep --strict` before restarting.
 - Post-apply guard: an expanded snapshot must contain effective custom-app navigation hooks (`_renderNavLinks`, including SpotX implementation). Chunk-map presence alone is insufficient. Fail clearly if absent, without claiming reload success. Accept equivalent direct upstream injection; do not enforce a 1.3.9 version ceiling or require the particular spotxCompat identifier.
 
 ### Targeted regression tests
@@ -59,7 +60,7 @@ Extend spotify/test_reload_marketplace.sh; add a narrow wrapper test only if nec
 - Exact three extension files and enablement, repeat install, unrelated app/extension preservation.
 - Unpacked restore -> patch-existing -> backup/apply -> restart; packed path omits initial restore.
 - Existing-install flags exclude install/cache clearing; include force/selected path.
-- Both SpotX backup files survive phases and failures, and exist when upstream patches.
+- Both SpotX resource backups survive phases and failures, and exist when upstream patches. The original executable backup remains intact after signing.
 - Download/archive failures preserve installed state. Restore/patch/apply failures never restart or claim success.
 - Expanded snapshot without navigation fails; valid hooks and conventional client pass.
 - Raycast forwards selected argument and has compact success/failure output.
