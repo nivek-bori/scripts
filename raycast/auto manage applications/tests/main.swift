@@ -362,3 +362,127 @@ do {
 }
 
 print("All Auto Manage Applications tests passed.")
+
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let path = dir.appendingPathComponent("config")
+    let valid = Data(#"{"apps":{"example.app":{"mode":"quit","minutes":1}}}"#.utf8)
+    try valid.write(to: path)
+    var cache = ConfigurationCache()
+    var loads = 0
+    func load(_ path: String) -> ConfigurationRead { loads += 1; return readConfiguration(at: path) }
+    func settings() -> [String: AppSettings]? {
+        if case let .valid(config, _) = cache.read(at: path.path, loader: load) { return config.apps }
+        return nil
+    }
+    for _ in 0..<101 { expect(settings() == configured, "valid cached config") }
+    expect(loads == 1, "101 observations = one full read")
+    _ = cache.read(at: path.path, force: true, loader: load)
+    expect(loads == 2, "forced read reloads")
+    try valid.write(to: path, options: .atomic)
+    _ = settings()
+    expect(loads == 3, "identical atomic replacement reloads")
+    let edited = Data(#"{"apps":{"example.app":{"mode":"quit","minutes":2}}}"#.utf8)
+    expect(edited.count == valid.count, "same-size fixture")
+    try edited.write(to: path)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)], ofItemAtPath: path.path)
+    expect(settings()?["example.app"]?.quit.minutes == 2 && loads == 4, "same-size timestamp edit reloads")
+    var engine = TimingEngine()
+    update(&engine, [first], settings(), 99, 0)
+    update(&engine, [first], settings(), 99, 119)
+    expect(due(engine, 120) == [firstQuit], "cache hit preserves intervals")
+    try Data("{".utf8).write(to: path)
+    update(&engine, [first], settings(), 99, 120)
+    expect(due(engine, 500).isEmpty, "invalid config clears intervals")
+    let failures = loads
+    expect(settings() == nil && loads == failures + 1, "failed reads not cached")
+    try valid.write(to: path)
+    update(&engine, [first], settings(), 99, 501)
+    expect(due(engine, 560).isEmpty && due(engine, 561) == [firstQuit], "restoration starts fresh")
+    try FileManager.default.removeItem(at: path)
+    update(&engine, [first], settings(), 99, 561)
+    expect(due(engine, 900).isEmpty, "missing config clears intervals")
+    try valid.write(to: path)
+    update(&engine, [first], settings(), 99, 901)
+    expect(due(engine, 960).isEmpty && due(engine, 961) == [firstQuit], "missing restoration starts fresh")
+    let alternate = dir.appendingPathComponent("alternate")
+    try valid.write(to: alternate)
+    let beforePath = loads
+    _ = cache.read(at: alternate.path, loader: load)
+    expect(loads == beforePath + 1, "path change reloads")
+    try FileManager.default.removeItem(at: alternate)
+    try FileManager.default.createSymbolicLink(at: alternate, withDestinationURL: path)
+    if case .valid = cache.read(at: alternate.path, loader: load) { fatalError("symlink reused success") }
+    try FileManager.default.removeItem(at: alternate)
+    try FileManager.default.createDirectory(at: alternate, withIntermediateDirectories: false)
+    if case .valid = cache.read(at: alternate.path, loader: load) { fatalError("directory reused success") }
+    _ = settings(); cache.clear()
+    let beforeClear = loads
+    _ = settings()
+    expect(loads == beforeClear + 1, "wake clear reloads")
+    print("Config: 101 stable observations = 1 full read; force = 2; atomic = 3; same-size edit = 4.")
+}
+
+final class ApplicationFixture: NSObject {
+    let token: Int
+    init(_ token: Int) { self.token = token }
+    override var hash: Int { token }
+    override func isEqual(_ object: Any?) -> Bool { (object as? ApplicationFixture)?.token == token }
+}
+
+do {
+    var cache = ApplicationMetadataCache()
+    let owner = ApplicationFixture(1)
+    var identities = 0, bundles = 0, checks = 0
+    var terminated = false, enabled = true
+    var processIdentity: ProcessIdentity? = first.identity
+    var bundle: String? = first.bundleID
+    func observe(_ owners: [ApplicationFixture]) -> ApplicationSnapshot {
+        cache.observe(owners, isTerminated: { _ in checks += 1; return terminated }, needsIdentity: { _ in enabled },
+                      loadIdentity: { _ in identities += 1; return processIdentity },
+                      loadBundleID: { _ in bundles += 1; return bundle })
+    }
+    for _ in 0..<100 {
+        let snapshot = observe([owner])
+        expect(snapshot.processes.map(\.identity) == [first.identity] && snapshot.runningBundles == [first.bundleID], "shared snapshot supplies both engines")
+    }
+    expect(identities == 1 && bundles == 1 && checks == 100, "stable metadata once; liveness every tick")
+    _ = observe([ApplicationFixture(1)])
+    expect(identities == 1, "equal wrappers reuse metadata")
+    processIdentity = identity(first.identity.pid, 2)
+    expect(observe([ApplicationFixture(2)]).processes[0].identity != first.identity, "PID reuse reloads")
+    _ = observe([]); _ = observe([owner])
+    expect(identities == 3, "removal prunes")
+    cache.invalidate(ApplicationFixture(1)); _ = observe([owner])
+    expect(identities == 4, "equal lifecycle owner invalidates")
+    cache.clear(); _ = observe([owner])
+    expect(identities == 5, "wake clears")
+    terminated = true
+    expect(observe([owner]).runningBundles.isEmpty, "termination immediately removes membership")
+    terminated = false; _ = observe([owner])
+    expect(identities == 6, "termination prunes")
+    cache.clear(); processIdentity = nil
+    let initialIdentities = identities, initialBundles = bundles
+    for _ in 0..<100 {
+        let snapshot = observe([owner])
+        expect(snapshot.processes.isEmpty && snapshot.runningBundles == [first.bundleID], "missing launch visible to open")
+    }
+    expect(identities == initialIdentities + 100 && bundles == initialBundles + 1, "retry missing identity only")
+    cache.clear(); processIdentity = first.identity; bundle = nil
+    let beforeIdentity = identities, beforeBundle = bundles
+    _ = observe([owner]); _ = observe([owner])
+    expect(identities == beforeIdentity && bundles == beforeBundle + 2, "unknown bundle retries without identity work")
+    bundle = first.bundleID; enabled = false
+    let disabledCount = identities
+    var engine = TimingEngine()
+    update(&engine, observe([owner]).processes, [first.bundleID: app(open: 1)], 99, 0)
+    expect(identities == disabledCount && due(engine, 1000).isEmpty, "open-only rules skip identity work")
+    enabled = true
+    let snapshot = observe([owner])
+    expect(identities == disabledCount + 1, "enable immediately loads identity")
+    update(&engine, snapshot.processes, configured, 99, 1001)
+    expect(due(engine, 1060).isEmpty && due(engine, 1061).count == 1, "enable starts fresh process timer")
+    print("Applications: 100 stable = 1 identity + 1 bundle load, 100 liveness checks; partial = 100 identity + 1 bundle load.")
+}
