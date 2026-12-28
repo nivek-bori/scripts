@@ -5,6 +5,8 @@ import Foundation
 final class Monitor {
     private let workspace = NSWorkspace.shared
     private let configPath = NSHomeDirectory() + "/Library/Application Support/Auto Manage Applications/config.json"
+    private var configurationCache = ConfigurationCache()
+    private var applicationCache = ApplicationMetadataCache()
     private var engine = TimingEngine()
     private var openEngine = OpenTimingEngine()
     private var pendingOpens: Set<String> = []
@@ -28,16 +30,25 @@ final class Monitor {
             self?.tick()
         })
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.tick() })
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+                    self?.applicationCache.invalidate(app)
+                }
+                self?.tick()
+            })
         }
         observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             self?.sleeping = true
+            self?.configurationCache.clear()
+            self?.applicationCache.clear()
             self?.engine.reset()
             self?.openEngine.reset()
             self?.loggedFailures.removeAll()
         })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.sleeping = false
+            self?.configurationCache.clear()
+            self?.applicationCache.clear()
             self?.engine.reset()
             self?.openEngine.reset()
             self?.loggedFailures.removeAll()
@@ -58,8 +69,8 @@ final class Monitor {
         }
     }
 
-    private func currentConfiguration() -> (Configuration, FileStamp)? {
-        switch readConfiguration(at: configPath) {
+    private func currentConfiguration(force: Bool = false) -> (Configuration, FileStamp)? {
+        switch configurationCache.read(at: configPath, force: force) {
         case .unavailable:
             engine.reset()
             openEngine.reset()
@@ -87,16 +98,21 @@ final class Monitor {
         guard !sleeping else { return }
         guard let (configuration, tickStamp) = currentConfiguration() else { return }
         let running = workspace.runningApplications
-        let processes = running.compactMap { app -> ManagedProcess? in
-            guard let identity = Self.identity(app), let bundleID = app.bundleIdentifier else { return nil }
-            return ManagedProcess(identity: identity, bundleID: bundleID)
-        }
+        let snapshot = applicationCache.observe(running, isTerminated: { $0.isTerminated }, needsIdentity: { bundleID in
+            guard let settings = configuration.apps[bundleID] else { return false }
+            return settings.quit.enabled || settings.minimize.enabled
+        }, loadIdentity: { app in
+            guard let launched = app.launchDate else { return nil }
+            let pid = app.processIdentifier
+            return pid > 0 ? ProcessIdentity(pid: pid, launchedAt: launched.timeIntervalSince1970) : nil
+        }, loadBundleID: { $0.bundleIdentifier })
+        let processes = snapshot.processes
         let live = Set(processes.map(\.identity))
         loggedFailures = loggedFailures.filter { live.contains($0.identity) }
         let now = ProcessInfo.processInfo.systemUptime
         engine.synchronize(processes: processes, settings: configuration.apps,
                            frontmostPID: workspace.frontmostApplication?.processIdentifier, now: now)
-        openEngine.synchronize(running: Set(running.filter { !$0.isTerminated }.compactMap(\.bundleIdentifier)),
+        openEngine.synchronize(running: snapshot.runningBundles,
                                settings: configuration.apps, now: now)
         for action in openEngine.dueActions(now: now) {
             openApplication(action, stamp: tickStamp)
@@ -116,7 +132,7 @@ final class Monitor {
 
     private func openApplication(_ action: DueOpen, stamp expectedStamp: FileStamp) {
         guard !sleeping, !pendingOpens.contains(action.bundleID),
-              let (configuration, currentStamp) = currentConfiguration(), currentStamp == expectedStamp,
+              let (configuration, currentStamp) = currentConfiguration(force: true), currentStamp == expectedStamp,
               configuration.apps[action.bundleID]?.open == action.settings,
               openEngine.dueActions(now: ProcessInfo.processInfo.systemUptime).contains(action),
               !workspace.runningApplications.contains(where: { !$0.isTerminated && $0.bundleIdentifier == action.bundleID }) else { return }
@@ -144,7 +160,7 @@ final class Monitor {
                 guard let self else { return }
                 self.pendingOpens.remove(action.bundleID)
                 if let error { self.log("Could not open \(action.bundleID): \(error.localizedDescription)") }
-                guard !self.sleeping, let (configuration, _) = self.currentConfiguration(),
+                guard !self.sleeping, let (configuration, _) = self.currentConfiguration(force: true),
                       configuration.apps[action.bundleID]?.open == action.settings else { return }
                 // Rate-limit from completion too, including launches that fail slowly.
                 self.openEngine.recordAttempt(action, now: ProcessInfo.processInfo.systemUptime)
@@ -153,7 +169,7 @@ final class Monitor {
     }
 
     private func stillEligible(_ action: DueAction, stamp expectedStamp: FileStamp) -> Bool {
-        guard let (configuration, currentStamp) = currentConfiguration(), currentStamp == expectedStamp,
+        guard let (configuration, currentStamp) = currentConfiguration(force: true), currentStamp == expectedStamp,
               configuration.apps[action.bundleID]?[action.mode] == action.settings,
               engine.isDue(action, now: ProcessInfo.processInfo.systemUptime),
               let frontmost = workspace.frontmostApplication,
