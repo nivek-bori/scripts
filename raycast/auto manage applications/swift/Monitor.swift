@@ -9,6 +9,7 @@ final class Monitor {
     private var configPath: String { supportPath + "/config.json" }
     private var screenPolicyPath: String { supportPath + "/screen-off-policy.json" }
     private var screenStatePath: String { supportPath + "/screen-off-state.json" }
+    private var configurationCache = ConfigurationCache()
     private var engine = TimingEngine()
     private var openEngine = OpenTimingEngine()
     private var pendingOpens: Set<String> = []
@@ -87,6 +88,7 @@ final class Monitor {
     private var isDark: Bool { screenCycle.isCurrentDarkCycle(screenCycle.generation) }
 
     private func resetTimedRules() {
+        configurationCache.clear()
         engine.reset()
         openEngine.reset()
         loggedFailures.removeAll()
@@ -243,8 +245,8 @@ final class Monitor {
         if stateAfter == stateOnDisk { observedStateStamp = stateAfter }
     }
 
-    private func currentConfiguration() -> (Configuration, FileStamp)? {
-        switch readConfiguration(at: configPath) {
+    private func currentConfiguration(force: Bool = false) -> (Configuration, FileStamp)? {
+        switch configurationCache.read(at: configPath, force: force) {
         case .unavailable:
             engine.reset()
             openEngine.reset()
@@ -271,17 +273,25 @@ final class Monitor {
     private func tick() {
         refreshScreenFilesIfChanged()
         guard !systemSleeping, let (configuration, tickStamp) = currentConfiguration() else { return }
-        let running = workspace.runningApplications
-        let processes = running.compactMap { app -> ManagedProcess? in
-            guard let identity = Self.identity(app), let bundleID = app.bundleIdentifier else { return nil }
-            return ManagedProcess(identity: identity, bundleID: bundleID)
+        var processes: [ManagedProcess] = []
+        var runningBundles: Set<String> = []
+        for (bundleID, settings) in configuration.apps {
+            let needsIdentity = settings.quit.enabled || settings.minimize.enabled
+            guard needsIdentity || settings.open.enabled else { continue }
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
+                guard !app.isTerminated, app.bundleIdentifier == bundleID else { continue }
+                if settings.open.enabled { runningBundles.insert(bundleID) }
+                if needsIdentity, let identity = Self.identity(app, allowTerminated: true) {
+                    processes.append(ManagedProcess(identity: identity, bundleID: bundleID))
+                }
+            }
         }
         let live = Set(processes.map(\.identity))
         loggedFailures = loggedFailures.filter { live.contains($0.identity) }
         let now = ProcessInfo.processInfo.systemUptime
         engine.synchronize(processes: processes, settings: configuration.apps,
                            frontmostPID: workspace.frontmostApplication?.processIdentifier, now: now)
-        openEngine.synchronize(running: Set(running.filter { !$0.isTerminated }.compactMap(\.bundleIdentifier)),
+        openEngine.synchronize(running: runningBundles,
                                settings: configuration.apps, now: now,
                                suppressed: screenState.suppressedBundleIDs)
         for action in openEngine.dueActions(now: now) {
@@ -303,7 +313,7 @@ final class Monitor {
 
     private func openApplication(_ action: DueOpen, stamp expectedStamp: FileStamp) {
         guard !systemSleeping, !screenState.suppressedBundleIDs.contains(action.bundleID), !pendingOpens.contains(action.bundleID),
-              let (configuration, currentStamp) = currentConfiguration(), currentStamp == expectedStamp,
+              let (configuration, currentStamp) = currentConfiguration(force: true), currentStamp == expectedStamp,
               configuration.apps[action.bundleID]?.open == action.settings,
               openEngine.dueActions(now: ProcessInfo.processInfo.systemUptime).contains(action),
               !workspace.runningApplications.contains(where: { !$0.isTerminated && $0.bundleIdentifier == action.bundleID }) else { return }
@@ -336,7 +346,7 @@ final class Monitor {
                    self.effectivePolicyIDs.contains(action.bundleID), app != nil {
                     self.log("Auto Open completion for \(action.bundleID) was left running because NSWorkspace may return an independently launched existing instance.")
                 }
-                guard !self.systemSleeping, let (configuration, _) = self.currentConfiguration(),
+                guard !self.systemSleeping, let (configuration, _) = self.currentConfiguration(force: true),
                       configuration.apps[action.bundleID]?.open == action.settings else { return }
                 self.openEngine.recordAttempt(action, now: ProcessInfo.processInfo.systemUptime)
             }
@@ -344,7 +354,7 @@ final class Monitor {
     }
 
     private func stillEligible(_ action: DueAction, stamp expectedStamp: FileStamp) -> Bool {
-        guard let (configuration, currentStamp) = currentConfiguration(), currentStamp == expectedStamp,
+        guard let (configuration, currentStamp) = currentConfiguration(force: true), currentStamp == expectedStamp,
               configuration.apps[action.bundleID]?[action.mode] == action.settings,
               engine.isDue(action, now: ProcessInfo.processInfo.systemUptime),
               let frontmost = workspace.frontmostApplication,

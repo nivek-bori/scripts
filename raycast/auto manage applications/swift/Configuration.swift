@@ -139,3 +139,28 @@ func readConfiguration(at path: String) -> ConfigurationRead {
     guard let configuration = try? JSONDecoder().decode(Configuration.self, from: data) else { return .invalid }
     return .valid(configuration, FileStamp(after))
 }
+
+struct ConfigurationCache {
+    private var cached: (path: String, configuration: Configuration, stamp: FileStamp)?
+
+    mutating func clear() {
+        cached = nil
+    }
+
+    mutating func read(at path: String, force: Bool = false,
+                       loader: (String) -> ConfigurationRead = readConfiguration) -> ConfigurationRead {
+        if !force, let cached, cached.path == path {
+            var info = stat()
+            if lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+               info.st_size >= 0, info.st_size <= 1_048_576, FileStamp(info) == cached.stamp {
+                return .valid(cached.configuration, cached.stamp)
+            }
+        }
+        cached = nil
+        let result = loader(path)
+        if case let .valid(configuration, stamp) = result {
+            cached = (path, configuration, stamp)
+        }
+        return result
+    }
+}

@@ -502,4 +502,66 @@ do {
     expect(cycle.observe(.asleep) == 2, "next screen-off starts a new cycle without application activation")
 }
 
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let path = dir.appendingPathComponent("config")
+    let valid = Data(#"{"apps":{"example.app":{"mode":"quit","minutes":1}}}"#.utf8)
+    try valid.write(to: path)
+    var cache = ConfigurationCache()
+    var loads = 0
+    func load(_ path: String) -> ConfigurationRead { loads += 1; return readConfiguration(at: path) }
+    func settings() -> [String: AppSettings]? {
+        if case let .valid(config, _) = cache.read(at: path.path, loader: load) { return config.apps }
+        return nil
+    }
+    for _ in 0..<101 { expect(settings() == configured, "valid cached config") }
+    expect(loads == 1, "101 observations = one full read")
+    _ = cache.read(at: path.path, force: true, loader: load)
+    expect(loads == 2, "forced read reloads")
+    try valid.write(to: path, options: .atomic)
+    _ = settings()
+    expect(loads == 3, "identical atomic replacement reloads")
+    let edited = Data(#"{"apps":{"example.app":{"mode":"quit","minutes":2}}}"#.utf8)
+    expect(edited.count == valid.count, "same-size fixture")
+    try edited.write(to: path)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)], ofItemAtPath: path.path)
+    expect(settings()?["example.app"]?.quit.minutes == 2 && loads == 4, "same-size timestamp edit reloads")
+    var engine = TimingEngine()
+    update(&engine, [first], settings(), 99, 0)
+    update(&engine, [first], settings(), 99, 119)
+    expect(due(engine, 120) == [firstQuit], "cache hit preserves intervals")
+    try Data("{".utf8).write(to: path)
+    update(&engine, [first], settings(), 99, 120)
+    expect(due(engine, 500).isEmpty, "invalid config clears intervals")
+    let failures = loads
+    expect(settings() == nil && loads == failures + 1, "failed reads not cached")
+    try valid.write(to: path)
+    update(&engine, [first], settings(), 99, 501)
+    expect(due(engine, 560).isEmpty && due(engine, 561) == [firstQuit], "restoration starts fresh")
+    try FileManager.default.removeItem(at: path)
+    update(&engine, [first], settings(), 99, 561)
+    expect(due(engine, 900).isEmpty, "missing config clears intervals")
+    try valid.write(to: path)
+    update(&engine, [first], settings(), 99, 901)
+    expect(due(engine, 960).isEmpty && due(engine, 961) == [firstQuit], "missing restoration starts fresh")
+    let alternate = dir.appendingPathComponent("alternate")
+    try valid.write(to: alternate)
+    let beforePath = loads
+    _ = cache.read(at: alternate.path, loader: load)
+    expect(loads == beforePath + 1, "path change reloads")
+    try FileManager.default.removeItem(at: alternate)
+    try FileManager.default.createSymbolicLink(at: alternate, withDestinationURL: path)
+    if case .valid = cache.read(at: alternate.path, loader: load) { fatalError("symlink reused success") }
+    try FileManager.default.removeItem(at: alternate)
+    try FileManager.default.createDirectory(at: alternate, withIntermediateDirectories: false)
+    if case .valid = cache.read(at: alternate.path, loader: load) { fatalError("directory reused success") }
+    _ = settings(); cache.clear()
+    let beforeClear = loads
+    _ = settings()
+    expect(loads == beforeClear + 1, "wake clear reloads")
+    print("Config: 101 stable observations = 1 full read; force = 2; atomic = 3; same-size edit = 4.")
+}
+
 print("All Auto Manage Applications tests passed.")
