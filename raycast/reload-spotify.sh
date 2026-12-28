@@ -4,6 +4,7 @@
 # @raycast.schemaVersion 1
 # @raycast.title Reload Spotify
 # @raycast.mode compact
+# @raycast.argument1 { "type": "dropdown", "placeholder": "Appearance", "optional": true, "data": [{ "title": "Default", "value": "default" }, { "title": "Text UI", "value": "textui" }] }
 
 # Optional parameters:
 # @raycast.icon Icon.Music
@@ -12,17 +13,16 @@
 # @raycast.author nivek_bori
 # @raycast.authorURL https://raycast.com/nivek_bori
 
-LOCAL_SCRIPT_PATH="/Users/kevinboriboonsomsin/Github/scripts/spotify/run_spiced_spotify.sh"
+SCRIPT_PATH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../spotify" && pwd)/run_spiced_spotify.sh"
+if [[ ! -f "$SCRIPT_PATH" ]]; then
+    echo "Spotify setup script not found"
+    exit 1
+fi
 
-if [[ -f "$LOCAL_SCRIPT_PATH" ]]; then
-    LOG_FILE="${TMPDIR:-/tmp}/reload-spotify-${UID}.log"
-    if bash "$LOCAL_SCRIPT_PATH" >"$LOG_FILE" 2>&1; then
-        echo "Spotify reloaded with Spicetify"
-    else
-        echo "Reload failed, see $LOG_FILE"
-        exit 1
-    fi
+LOG_FILE="${TMPDIR:-/tmp}/reload-spotify-${UID}.log"
+if bash "$SCRIPT_PATH" "$@" >"$LOG_FILE" 2>&1; then
+    echo "Spotify reloaded with ${1:-default} appearance"
 else
-    open "/Applications/Ghostty.app"
-    echo -n "bash <(curl -sSL https://raw.githubusercontent.com/nivek-bori/scripts/refs/heads/main/run_spiced_spotify.sh) && spicetify backup apply && spicetify apply" | pbcopy
+    echo "Reload failed, see $LOG_FILE"
+    exit 1
 fi
