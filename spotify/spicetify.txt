@@ -15,5 +15,10 @@ Disable an extension:
 Restore the Spotify files from Spicetify's backup:
     spicetify restore
 
-To combine SpotX and Spicetify, start with a clean Spotify install, then run
-SpotX before running spicetify backup apply.
+Reload appearance choices:
+    bash run_spiced_spotify.sh default
+    bash run_spiced_spotify.sh textui
+
+Default keeps Spotify's stock appearance. Text UI selects the installed Text
+theme and Spotify color scheme. Both choices retain Marketplace and the
+configured extensions.
