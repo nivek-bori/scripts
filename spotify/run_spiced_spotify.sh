@@ -116,7 +116,7 @@ run_spicetify_setup() {
     fi
 
     if [[ -d "$spotify_bundle" ]]; then
-        if [[ ! -f "$apps_dir/xpui.spa" && -d "$apps_dir" ]]; then
+        if [[ ! -f "$apps_dir/xpui.spa" ]]; then
             hold_spotx_backups
             spicetify -n restore
             restore_spotx_backups
@@ -157,7 +157,8 @@ run_spicetify_setup() {
     restore_spotx_backups
 
     snapshot="$apps_dir/xpui/xpui-snapshot.js"
-    if [[ -f "$snapshot" ]] && ! grep -qF '._renderNavLinks(' "$snapshot"; then
+    if [[ -f "$snapshot" ]] && grep -q '^var __webpack_modules__={' "$snapshot" &&
+        ! grep -qF '._renderNavLinks(' "$snapshot"; then
         printf 'Marketplace navigation hooks are missing from the expanded Spotify snapshot. Spotify was not restarted.\n' >&2
         exit 1
     fi

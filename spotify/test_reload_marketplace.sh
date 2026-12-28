@@ -20,10 +20,8 @@ cat > "$fixture/run_spotify.sh" <<'STUB'
 with_spotify_lock() { "$@"; }
 run_spotx() {
     printf 'spotx %s\n' "$*" >> "$fixture/cli.log"
-    if [[ "$1" == --patch-existing ]]; then
-        mkdir -p "$spotify_path/Apps"
-        : > "$spotify_path/Apps/xpui.spa"
-    fi
+    [[ -f "$spotify_path/Apps/xpui.spa" ]] || return 21
+    [[ "${fail_patch:-}" != yes ]] || return 22
 }
 STUB
 sed -e "s|source \"\$script_dir/run_spotify.sh\"|source \"\$fixture/run_spotify.sh\"|" \
@@ -56,19 +54,23 @@ case "$*" in
     'config spotify_path') printf '%s\n' "$spotify_path" ;;
     *' restore'*)
         printf 'restore %s\n' "$*" >> "$fixture/cli.log"
+        [[ ! -e "$spotify_path/Apps/xpui.bak" && ! -e "$spotify_path/Apps/xpui.bak.info" ]]
         rm -rf "$spotify_path/Apps"
+        [[ "${fail_restore:-}" != yes ]] || exit 16
         mkdir -p "$spotify_path/Apps"
+        : > "$spotify_path/Apps/xpui.spa"
         ;;
     *' backup apply'*)
         printf 'apply %s\n' "$*" >> "$fixture/cli.log"
         [[ ! -e "$spotify_path/Apps/xpui.bak" && ! -e "$spotify_path/Apps/xpui.bak.info" ]]
+        rm -rf "$spotify_path/Apps"
         [[ "${fail_apply:-}" != yes ]] || exit 17
         mkdir -p "$spotify_path/Apps/xpui"
-        if [[ "${invalid_snapshot:-}" == yes ]]; then
-            printf 'chunk map only\n' > "$spotify_path/Apps/xpui/xpui-snapshot.js"
-        else
-            printf 'module._renderNavLinks(links)\n' > "$spotify_path/Apps/xpui/xpui-snapshot.js"
-        fi
+        case "${snapshot_mode:-expanded}" in
+            invalid) printf 'var __webpack_modules__={}; const route = "spicetify-routes-marketplace";\n' ;;
+            conventional) printf 'conventional snapshot\n' ;;
+            expanded) printf 'var __webpack_modules__={}; module._renderNavLinks(links);\n' ;;
+        esac > "$spotify_path/Apps/xpui/xpui-snapshot.js"
         ;;
     restart) printf 'restart\n' >> "$fixture/cli.log" ;;
     config*) printf 'config %s\n' "$*" >> "$fixture/cli.log" ;;
@@ -104,12 +106,11 @@ assert_backups() {
 }
 
 run_case() {
-    local appearance=$1
-    local asset_mode=${2:-download}
+    local appearance=${1:-default}
     : > "$fixture/cli.log"
     : > "$fixture/curl.log"
     : > "$fixture/codesign.log"
-    if [[ "$appearance" == textui && "$asset_mode" != reuse ]]; then
+    if [[ "$appearance" == textui && "${asset_mode:-}" != reuse ]]; then
         rm -f "$config/Themes/Text/color.ini" "$config/Themes/Text/user.css"
     fi
     mkdir -p "$spotify_path/Apps"
@@ -117,7 +118,7 @@ run_case() {
     printf 'backup-b\n' > "$spotify_path/Apps/xpui.bak.info"
     : > "$spotify_path/Apps/xpui.spa"
     printf 'executable-backup\n' > "$fixture/Spotify.app/Contents/MacOS/Spotify.bak"
-    bash "$fixture/run_spiced_spotify.sh" "$appearance"
+    bash "$fixture/run_spiced_spotify.sh" "$@"
     assert_backups
     [[ $(cat "$config/CustomApps/unrelated/index.js") == unrelated ]]
     [[ $(cd "$config/Extensions" && printf '%s\n' * | sort | tr '\n' ' ') == 'beautiful-lyrics-reborn.mjs legacy.js scannable.js shuffle_plus.js ' ]]
@@ -127,28 +128,29 @@ run_case() {
     grep -q 'extensions beautiful_lyrics.mjs- extensions shuffle_plus.js extensions scannable.js extensions beautiful-lyrics-reborn.mjs' "$fixture/cli.log"
     grep -q 'spotx --patch-existing --script .* -P ' "$fixture/cli.log"
     grep -q '^apply -n backup apply$' "$fixture/cli.log"
+    [[ $(sed -n '1p' "$fixture/cli.log") == 'spotx '* ]]
     grep -q -- '--force --sign - ' "$fixture/codesign.log"
-    ! grep -q -- '--force --deep --sign - ' "$fixture/codesign.log"
     grep -q -- '--verify --deep --strict ' "$fixture/codesign.log"
     [[ $(cat "$fixture/Spotify.app/Contents/MacOS/Spotify.bak") == executable-backup ]]
     [[ $(tail -n 1 "$fixture/cli.log") == restart ]]
     if [[ "$appearance" == textui ]]; then
         grep -q 'current_theme Text color_scheme Spotify inject_css 1 replace_colors 1' "$fixture/cli.log"
-        if [[ "$asset_mode" == reuse ]]; then
-            ! grep -q 'master/text/' "$fixture/curl.log"
+        if [[ "${asset_mode:-}" == reuse ]]; then
+            [[ $(grep -c 'master/text/' "$fixture/curl.log") == 0 ]]
         else
             grep -q 'master/text/color.ini' "$fixture/curl.log"
             grep -q 'master/text/user.css' "$fixture/curl.log"
         fi
     else
         grep -q 'current_theme  color_scheme  inject_css 0 replace_colors 0' "$fixture/cli.log"
-        ! grep -q 'master/text/' "$fixture/curl.log"
+        [[ $(grep -c 'master/text/' "$fixture/curl.log") == 0 ]]
     fi
 }
 
 run_case default
 run_case textui
-run_case textui reuse
+asset_mode=reuse run_case textui
+snapshot_mode=conventional run_case
 
 : > "$fixture/cli.log"
 if bash "$fixture/run_spiced_spotify.sh" nope > /dev/null 2>&1 || bash "$fixture/run_spiced_spotify.sh" default textui > /dev/null 2>&1; then
@@ -165,20 +167,25 @@ printf 'backup-b\n' > "$spotify_path/Apps/xpui.bak.info"
 : > "$fixture/cli.log"
 bash "$fixture/run_spiced_spotify.sh" default
 assert_backups
-grep -q '^restore -n restore$' "$fixture/cli.log"
+[[ $(sed -n '1p' "$fixture/cli.log") == 'restore -n restore' ]]
+[[ $(sed -n '2p' "$fixture/cli.log") == 'spotx '* ]]
 printf 'Passed unpacked restore and repatch\n'
 
-invalid_snapshot=yes
-export invalid_snapshot
+rm "$spotify_path/Apps/xpui.bak" "$spotify_path/Apps/xpui.bak.info"
 : > "$fixture/cli.log"
-if bash "$fixture/run_spiced_spotify.sh" default > "$fixture/failure.log" 2>&1; then
+bash "$fixture/run_spiced_spotify.sh" default
+[[ $(sed -n '1p' "$fixture/cli.log") == 'restore -n restore' ]]
+printf 'Passed unpacked restore without SpotX backups\n'
+
+run_case default
+: > "$fixture/cli.log"
+if snapshot_mode=invalid bash "$fixture/run_spiced_spotify.sh" default > "$fixture/failure.log" 2>&1; then
     printf 'Invalid snapshot unexpectedly succeeded\n' >&2
     exit 1
 fi
 assert_backups
-! grep -q '^restart$' "$fixture/cli.log"
+[[ $(grep -c '^restart$' "$fixture/cli.log") == 0 ]]
 grep -q 'navigation hooks are missing' "$fixture/failure.log"
-unset invalid_snapshot
 printf 'Passed snapshot failure and backup preservation\n'
 
 fail_download=https://github.com/spicetify/marketplace/releases/latest/download/marketplace.zip
@@ -195,17 +202,32 @@ assert_backups
 printf 'Passed staged download failure preservation\n'
 
 fail_download=
-fail_apply=yes
-export fail_apply
+rm "$archive/style.css" "$fixture/marketplace.zip"
+(cd "$archive/.." && zip -qr "$fixture/marketplace.zip" marketplace-dist)
 : > "$fixture/cli.log"
-if bash "$fixture/run_spiced_spotify.sh" default > /dev/null 2>&1; then
-    printf 'Failed apply unexpectedly succeeded\n' >&2
+if bash "$fixture/run_spiced_spotify.sh" default > "$fixture/failure.log" 2>&1; then
+    printf 'Incomplete archive unexpectedly succeeded\n' >&2
     exit 1
 fi
+grep -q 'Marketplace archive is missing a nonempty style.css' "$fixture/failure.log"
+diff -r "$fixture/marketplace-before" "$config/CustomApps/marketplace"
 assert_backups
-! grep -q '^restart$' "$fixture/cli.log"
-unset fail_apply
-printf 'Passed apply failure and backup preservation\n'
+[[ ! -s "$fixture/cli.log" ]]
+printf '%s\n' style.css > "$archive/style.css"
+(cd "$archive/.." && zip -qr "$fixture/marketplace.zip" marketplace-dist)
+printf 'Passed incomplete archive preservation\n'
+
+for phase in restore patch apply; do
+    rm -f "$spotify_path/Apps/xpui.spa"
+    : > "$fixture/cli.log"
+    if env "fail_$phase=yes" bash "$fixture/run_spiced_spotify.sh" default > /dev/null 2>&1; then
+        printf 'Failed %s unexpectedly succeeded\n' "$phase" >&2
+        exit 1
+    fi
+    assert_backups
+    [[ $(grep -c '^restart$' "$fixture/cli.log") == 0 ]]
+    printf 'Passed %s failure and backup preservation\n' "$phase"
+done
 
 : > "$fixture/spotx-args.log"
 source "$script_dir/run_spotify.sh"

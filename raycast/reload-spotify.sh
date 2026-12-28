@@ -13,7 +13,7 @@
 # @raycast.author nivek_bori
 # @raycast.authorURL https://raycast.com/nivek_bori
 
-SCRIPT_PATH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../spotify" && pwd)/run_spiced_spotify.sh"
+SCRIPT_PATH="$(dirname -- "${BASH_SOURCE[0]}")/../spotify/run_spiced_spotify.sh"
 if [[ ! -f "$SCRIPT_PATH" ]]; then
     echo "Spotify setup script not found"
     exit 1

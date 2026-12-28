@@ -77,6 +77,8 @@ Extend spotify/test_reload_marketplace.sh; add a narrow wrapper test only if nec
 - Validate Raycast dropdown in-app where available, otherwise distinguish metadata validation from UI proof.
 - Deploy reviewed files to actual Raycast checkout only after checking unrelated edits. Create PR with evidence for requested audit workflow.
 
+Both Default and a repeat reload in Text UI rendered 159 Marketplace extension cards on Spotify 1.3.14.3042. The Marketplace button navigated from Search to Marketplace. The Shuffle+ menu actions, Scannables context action, and Beautiful Lyrics page button were present. Deep, strict verification passed and both original backup hashes matched their SpotX integrity record after each reload.
+
 ## Scope and open points
 
 - CLI-installed extensions can differ from Marketplace's Installed inventory. Verify runtime controls; do not synthesize inventory or duplicate loaders.
