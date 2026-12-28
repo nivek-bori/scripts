@@ -66,7 +66,7 @@ Run the configuration, Raycast action, and standalone Swift timing checks withou
 node --test tests/config.test.cjs tests/ui.test.cjs
 ./node_modules/.bin/tsc --noEmit
 python3 tests/maximize_test.py
-swiftc swift/TimingEngine.swift swift/Configuration.swift swift/ScreenOffPolicy.swift tests/main.swift -o "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
+swiftc swift/TimingEngine.swift swift/Configuration.swift swift/ScreenOffPolicy.swift swift/Monitor.swift tests/main.swift -o "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
 "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
 ```
 

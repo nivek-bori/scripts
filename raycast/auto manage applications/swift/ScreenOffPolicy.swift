@@ -52,6 +52,12 @@ struct ScreenOffState: Codable, Equatable {
     }
 }
 
+func screenOffSuppressionIDs(policy: ScreenOffPolicy?, invalid: Bool) -> Set<String> {
+    if invalid { return screenOffBundleIDs }
+    guard let policy, policy.enabled else { return [] }
+    return Set(policy.bundleIDs)
+}
+
 enum ScreenOffFileRead<T> {
     case unavailable
     case invalid
@@ -114,17 +120,39 @@ struct ScreenCyclePolicy {
     private(set) var displayState: DisplayState = .unknown
     private(set) var generation: UInt64 = 0
     private(set) var attempted: Set<ProcessIdentity> = []
+    private(set) var awaitingWake = false
+    private(set) var awaitingBaseline = true
 
-    mutating func establishBaseline(_ state: DisplayState) { displayState = state }
+    mutating func establishBaseline(_ state: DisplayState) {
+        displayState = state
+        awaitingBaseline = state == .unknown
+    }
+
+    mutating func beginWakeConfirmation() {
+        displayState = .unknown
+        awaitingWake = true
+    }
 
     mutating func observe(_ state: DisplayState) -> UInt64? {
         guard state != .unknown else { return nil }
+        if awaitingWake {
+            guard state == .awake else { return nil }
+            awaitingWake = false
+        }
+        if awaitingBaseline {
+            establishBaseline(state)
+            return nil
+        }
         let previous = displayState
         displayState = state
         guard previous == .awake, state == .asleep else { return nil }
         generation &+= 1
         attempted.removeAll()
         return generation
+    }
+
+    func hasAttemptedInCurrentDarkCycle(_ identity: ProcessIdentity) -> Bool {
+        isCurrentDarkCycle(generation) && attempted.contains(identity)
     }
 
     mutating func markAttempt(_ identity: ProcessIdentity, generation expected: UInt64) -> Bool {

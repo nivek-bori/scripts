@@ -412,13 +412,23 @@ do {
     expect(cycle.observe(.asleep) == nil, "duplicate sleep observation does not start another cycle")
     let identity = ProcessIdentity(pid: 42, launchedAt: 123)
     expect(cycle.markAttempt(identity, generation: 1), "first graceful request can be marked")
+    expect(cycle.hasAttemptedInCurrentDarkCycle(identity), "same-cycle timed quit suppression depends on process identity, not mutable policy membership")
     expect(!cycle.markAttempt(identity, generation: 1), "same identity is attempted once per dark cycle")
     expect(cycle.markAttempt(ProcessIdentity(pid: 42, launchedAt: 124), generation: 1), "reused PID with a new launch time is a new process identity")
     expect(cycle.observe(.awake) == nil && !cycle.isCurrentDarkCycle(1), "wake disarms pending dark-cycle action")
+    expect(!cycle.hasAttemptedInCurrentDarkCycle(identity), "wake releases same-cycle timed quit suppression")
     expect(cycle.observe(.asleep) == 2 && cycle.markAttempt(identity, generation: 2), "later screen cycle can request once again")
     var darkStartup = ScreenCyclePolicy()
     darkStartup.establishBaseline(.asleep)
     expect(darkStartup.observe(.asleep) == nil, "startup dark baseline does not quit apps")
+    var unknownStartup = ScreenCyclePolicy()
+    unknownStartup.establishBaseline(.unknown)
+    expect(unknownStartup.awaitingBaseline, "unknown startup retains baseline confirmation")
+    expect(unknownStartup.observe(.unknown) == nil && unknownStartup.awaitingBaseline, "unknown startup query keeps waiting")
+    expect(unknownStartup.observe(.awake) == nil && !unknownStartup.awaitingBaseline, "confirmed startup awake establishes baseline without cleanup")
+    expect(unknownStartup.observe(.asleep) == 1, "first screen-off after recovered startup begins cleanup")
+    var unknownDarkStartup = ScreenCyclePolicy()
+    expect(unknownDarkStartup.observe(.asleep) == nil && !unknownDarkStartup.awaitingBaseline, "confirmed dark startup establishes baseline without cleanup")
 }
 
 do {
@@ -430,6 +440,66 @@ do {
     engine.synchronize(running: [], settings: settings, now: 60)
     expect(engine.dueActions(now: 119).contains(where: { $0.bundleID == "notion.id" }) == false, "released suppression starts a fresh Auto Open absence interval")
     expect(engine.dueActions(now: 120).contains(where: { $0.bundleID == "notion.id" }), "released ID can resume Auto Open after its interval")
+}
+
+do {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("screen-off-recovery-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let policyPath = directory.appendingPathComponent("screen-off-policy.json")
+    let statePath = directory.appendingPathComponent("screen-off-state.json").path
+    let saved = ScreenOffState(suppressedBundleIDs: ["notion.id", "com.apple.finder"])
+    func setPolicy(enabled: Bool, ids: [String]) throws {
+        let data = try JSONSerialization.data(withJSONObject: ["version": 1, "enabled": enabled, "bundleIDs": ids])
+        try data.write(to: policyPath, options: .atomic)
+    }
+    expect(writeScreenOffState(saved, at: statePath), "recovery fixture persists")
+    try Data("{".utf8).write(to: policyPath)
+    let restarted = Monitor(supportPath: directory.path)
+    restarted.reloadScreenFiles()
+    expect(restarted.screenState == saved, "invalid policy on restart retains approved persisted suppression")
+    var engine = OpenTimingEngine()
+    engine.synchronize(running: [], settings: ["notion.id": app(open: 1)], now: 0,
+                       suppressed: restarted.screenState.suppressedBundleIDs)
+    expect(engine.dueActions(now: 60).isEmpty, "invalid policy recovery cannot reopen a suppressed app")
+    try Data("{".utf8).write(to: URL(fileURLWithPath: statePath))
+    let invalidRestart = Monitor(supportPath: directory.path)
+    invalidRestart.reloadScreenFiles()
+    expect(invalidRestart.screenState.suppressedBundleIDs == screenOffBundleIDs, "invalid policy and state fail closed within the approved allowlist")
+    let invalidData = try Data(contentsOf: URL(fileURLWithPath: statePath))
+    expect(invalidData == Data("{".utf8), "invalid recovery does not overwrite corrupt evidence")
+
+    for ids in [Array(saved.suppressedBundleIDs), ["com.apple.finder"]] {
+        expect(writeScreenOffState(saved, at: statePath), "reset persisted suppression")
+        let enabled = ids.count == 1
+        try setPolicy(enabled: enabled, ids: ids)
+        let monitor = Monitor(supportPath: directory.path)
+        monitor.reloadScreenFiles()
+        let expected: Set<String> = enabled ? ["com.apple.finder"] : []
+        expect(monitor.screenState.suppressedBundleIDs == expected, "startup applies disabled or narrower policy")
+        try setPolicy(enabled: true, ids: Array(saved.suppressedBundleIDs))
+        monitor.reloadScreenFiles()
+        expect(monitor.screenState.suppressedBundleIDs == expected, "re-enable does not resurrect removed suppression without screen sleep")
+    }
+    expect(writeScreenOffState(saved, at: statePath), "reset state before removed-policy startup")
+    try FileManager.default.removeItem(at: policyPath)
+    let removed = Monitor(supportPath: directory.path)
+    removed.reloadScreenFiles()
+    try setPolicy(enabled: true, ids: Array(saved.suppressedBundleIDs))
+    removed.reloadScreenFiles()
+    expect(removed.screenState.suppressedBundleIDs.isEmpty, "policy removal at startup persists the release")
+}
+
+do {
+    var cycle = ScreenCyclePolicy()
+    cycle.establishBaseline(.awake)
+    expect(cycle.observe(.asleep) == 1, "first dark cycle starts")
+    cycle.beginWakeConfirmation()
+    expect(!cycle.isCurrentDarkCycle(1), "wake disarms the old dark cycle immediately")
+    expect(cycle.observe(.unknown) == nil && cycle.awaitingWake, "unknown wake query retains confirmation")
+    expect(cycle.observe(.asleep) == nil && cycle.awaitingWake, "lagging sleep query cannot start cleanup from wake")
+    expect(cycle.observe(.awake) == nil && !cycle.awaitingWake, "later awake query rearms normal transitions")
+    expect(cycle.observe(.asleep) == 2, "next screen-off starts a new cycle without application activation")
 }
 
 print("All Auto Manage Applications tests passed.")

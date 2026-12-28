@@ -31,7 +31,7 @@ The parent installer can enable the feature with `~/Library/Application Support/
 
 Missing or disabled policy means no screen-off requests. Policy input must be a regular, non-symlink file no larger than 64 KiB, with version 1, a Boolean `enabled`, and nonempty unique bundle-ID strings. Invalid policy pauses screen-off actions. The independent `screen-off-state.json` stores versioned Auto Open suppression; the helper writes it atomically with mode `0600`. If state persistence fails before a pass, no apps are asked to quit. Invalid state conservatively suppresses currently selected IDs.
 
-The helper watches settings through its existing one-second tick and processes only file changes. Policy removal or disablement releases suppression owned by this feature. No timed-rule `config.json` format changes.
+The helper watches settings through its existing one-second tick and processes only file changes. Policy removal, disablement or narrowing persistently releases suppression for removed IDs, including at startup. Invalid policy retains approved persisted suppression; if state cannot be read either, all eight approved IDs are conservatively suppressed without overwriting the invalid files. No timed-rule `config.json` format changes.
 
 ## Auto Open and timed rules
 
@@ -41,7 +41,7 @@ NSWorkspace Auto Open uses `createsNewApplicationInstance = false`; its completi
 
 ## Display and hardware boundary
 
-The helper uses public workspace screen notifications and Core Graphics online-display sleep state, and requires all online displays to be asleep. Startup establishes a baseline without requesting quits. This is display sleep, not system sleep alone.
+The helper uses public workspace screen notifications and Core Graphics online-display sleep state, and requires all online displays to be asleep. Startup establishes a baseline without requesting quits. Unknown startup queries and delayed wake confirmation retry on the existing timer. A wake notification immediately disarms the previous dark cycle. This is display sleep, not system sleep alone.
 
 A Studio Display was not attached during research. The display is wall-powered and can supply up to 96 W to the Mac, so disconnecting it could reduce battery life. This feature adds no display-disconnect, USB-ejection, private display API or power-mode behavior.
 

@@ -5,7 +5,7 @@ import Foundation
 
 final class Monitor {
     private let workspace = NSWorkspace.shared
-    private let supportPath = NSHomeDirectory() + "/Library/Application Support/Auto Manage Applications"
+    private let supportPath: String
     private var configPath: String { supportPath + "/config.json" }
     private var screenPolicyPath: String { supportPath + "/screen-off-policy.json" }
     private var screenStatePath: String { supportPath + "/screen-off-state.json" }
@@ -18,7 +18,7 @@ final class Monitor {
     private var observedPolicyStamp: FileStamp?
     private var observedStateStamp: FileStamp?
     private var screenPolicy: ScreenOffPolicy?
-    private var screenState = ScreenOffState()
+    private(set) var screenState = ScreenOffState()
     private var screenCycle = ScreenCyclePolicy()
     private var acceptedScreenOff: Set<ProcessIdentity> = []
     private var invalidReported = false
@@ -30,6 +30,10 @@ final class Monitor {
     private var timer: Timer?
     private var screenConfirmationPending = false
     private var systemSleeping = false
+
+    init(supportPath: String = NSHomeDirectory() + "/Library/Application Support/Auto Manage Applications") {
+        self.supportPath = supportPath
+    }
 
     func start() {
         screenCycle.establishBaseline(currentDisplayState())
@@ -62,6 +66,7 @@ final class Monitor {
         observers.append(center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.screenConfirmationPending = false
+            self.screenCycle.beginWakeConfirmation()
             _ = self.screenCycle.observe(self.currentDisplayState())
             self.tick()
         })
@@ -74,7 +79,7 @@ final class Monitor {
         tick()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
-            if self.screenConfirmationPending { self.observeDisplayState() }
+            if self.screenConfirmationPending || self.screenCycle.awaitingWake || self.screenCycle.awaitingBaseline { self.observeDisplayState() }
             self.tick()
         }
     }
@@ -97,6 +102,10 @@ final class Monitor {
 
     private func observeDisplayState() {
         let state = currentDisplayState()
+        if screenCycle.awaitingWake || screenCycle.awaitingBaseline {
+            _ = screenCycle.observe(state)
+            return
+        }
         if state == .unknown || (screenConfirmationPending && state != .asleep) { return }
         screenConfirmationPending = false
         if let generation = screenCycle.observe(state), let policy = effectivePolicy {
@@ -116,9 +125,10 @@ final class Monitor {
         }
     }
 
-    private func reloadScreenFiles() {
+    func reloadScreenFiles() {
         let previousEffectivePolicyIDs = effectivePolicyIDs
         let hadPolicy = screenPolicy != nil
+        var stateWasFiltered = false
         switch readScreenOffPolicy(at: screenPolicyPath) {
         case .unavailable:
             screenPolicy = nil
@@ -137,29 +147,33 @@ final class Monitor {
                 policyStamp = freshStamp
             }
         }
-        switch readScreenOffState(at: screenStatePath, allowedIDs: policyInvalid ? screenState.suppressedBundleIDs.union(effectivePolicyIDs) : effectivePolicyIDs) {
+        switch readScreenOffState(at: screenStatePath, allowedIDs: screenOffBundleIDs) {
         case .unavailable:
-            screenState = ScreenOffState()
+            screenState = ScreenOffState(suppressedBundleIDs: policyInvalid ? suppressionIDs : [])
             stateStamp = nil
             stateErrorReported = false
         case .invalid:
-            screenState = ScreenOffState(suppressedBundleIDs: effectivePolicyIDs)
+            screenState = ScreenOffState(suppressedBundleIDs: suppressionIDs)
             stateStamp = nil
             if !stateErrorReported { log("Screen-off state is invalid; selected apps are conservatively suppressed."); stateErrorReported = true }
         case let .valid(state, freshStamp):
             stateErrorReported = false
-            screenState = state
+            screenState = ScreenOffState(suppressedBundleIDs: state.suppressedBundleIDs.intersection(suppressionIDs))
+            stateWasFiltered = state.suppressedBundleIDs != screenState.suppressedBundleIDs
             stateStamp = freshStamp
         }
-        if hadPolicy && previousEffectivePolicyIDs != effectivePolicyIDs { _ = persistScreenState(force: true) }
+        if !policyInvalid && (stateWasFiltered || (hadPolicy && previousEffectivePolicyIDs != effectivePolicyIDs)) {
+            _ = persistScreenState(force: true)
+        }
     }
 
     private var screenPolicyIDs: Set<String> { Set(screenPolicy?.bundleIDs ?? []) }
+    private var suppressionIDs: Set<String> { screenOffSuppressionIDs(policy: screenPolicy, invalid: policyInvalid) }
     private var effectivePolicyIDs: Set<String> { guard screenPolicy?.enabled == true else { return [] }; return screenPolicyIDs }
     private var effectivePolicy: ScreenOffPolicy? { !policyInvalid && screenPolicy?.enabled == true ? screenPolicy : nil }
 
     @discardableResult private func persistScreenState(force: Bool = false) -> Bool {
-        if !force, case let .valid(existing, existingStamp) = readScreenOffState(at: screenStatePath, allowedIDs: effectivePolicyIDs), existing == screenState {
+        if !force, case let .valid(existing, existingStamp) = readScreenOffState(at: screenStatePath, allowedIDs: suppressionIDs), existing == screenState {
             stateStamp = existingStamp
             observedStateStamp = existingStamp
             stateErrorReported = false
@@ -169,7 +183,7 @@ final class Monitor {
             if !stateErrorReported { log("Could not persist screen-off state; screen-off quits are paused."); stateErrorReported = true }
             return false
         }
-        if case let .valid(_, freshStamp) = readScreenOffState(at: screenStatePath, allowedIDs: effectivePolicyIDs) { stateStamp = freshStamp; observedStateStamp = freshStamp }
+        if case let .valid(_, freshStamp) = readScreenOffState(at: screenStatePath, allowedIDs: suppressionIDs) { stateStamp = freshStamp; observedStateStamp = freshStamp }
         stateErrorReported = false
         return true
     }
@@ -274,7 +288,7 @@ final class Monitor {
             openApplication(action, stamp: tickStamp)
         }
         for action in engine.dueActions(now: now) {
-            if action.mode == .quit, isDark, effectivePolicyIDs.contains(action.bundleID), screenCycle.attempted.contains(action.identity) { continue }
+            if action.mode == .quit, screenCycle.hasAttemptedInCurrentDarkCycle(action.identity) { continue }
             guard let succeeded = perform(action, stamp: tickStamp) else { continue }
             engine.record(action, succeeded: succeeded || action.mode == .quit,
                           now: ProcessInfo.processInfo.systemUptime)
@@ -342,7 +356,7 @@ final class Monitor {
 
     private func perform(_ action: DueAction, stamp: FileStamp) -> Bool? {
         guard stillEligible(action, stamp: stamp) else { return nil }
-        if action.mode == .quit && isDark && effectivePolicyIDs.contains(action.bundleID) && screenCycle.attempted.contains(action.identity) { return nil }
+        if action.mode == .quit && screenCycle.hasAttemptedInCurrentDarkCycle(action.identity) { return nil }
         switch action.mode {
         case .quit:
             guard let app = NSRunningApplication(processIdentifier: action.identity.pid),
