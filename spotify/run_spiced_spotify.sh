@@ -63,7 +63,6 @@ run_spicetify_setup() {
         exit 1
     fi
     spicetify_dir=${config_file%/*}
-    extensions_dir="$spicetify_dir/Extensions"
     marketplace_dir="$spicetify_dir/CustomApps/marketplace"
     theme_name=Text
     if [[ ! -d "$spicetify_dir/Themes/Text" && -d "$spicetify_dir/Themes/text" ]]; then
@@ -91,12 +90,7 @@ run_spicetify_setup() {
 
     raw_github=https://raw.githubusercontent.com
     theme_url="$raw_github/spicetify/spicetify-themes/master/text"
-    extensions=(shuffle_plus.js scannable.js beautiful-lyrics-reborn.mjs)
-
     printf 'Downloading Spicetify assets…\n'
-    download "$raw_github/spicetify/cli/main/Extensions/shuffle%2B.js" shuffle_plus.js
-    download "$raw_github/ohitstom/spicetify-extensions/main/scannables/scannables.js" scannable.js
-    download "$raw_github/yeahnangua/beautiful-lyrics-reborn/main/Extension/Builds/Release/beautiful-lyrics-reborn.mjs" beautiful-lyrics-reborn.mjs
     download https://raw.githubusercontent.com/SpotX-Official/SpotX-Bash/main/spotx.sh spotx.sh
     /bin/bash -n "$staging_dir/spotx.sh"
     download https://github.com/spicetify/marketplace/releases/latest/download/marketplace.zip marketplace.zip
@@ -134,11 +128,8 @@ run_spicetify_setup() {
         exit 1
     fi
 
-    mkdir -p -- "$extensions_dir" "$theme_dir" "$marketplace_dir"
+    mkdir -p -- "$theme_dir" "$marketplace_dir"
     cp -R -- "$marketplace_source/." "$marketplace_dir/"
-    for extension in "${extensions[@]}"; do
-        mv -f -- "$staging_dir/$extension" "$extensions_dir/$extension"
-    done
     for asset in color.ini user.css; do
         if [[ -f "$staging_dir/$asset" ]]; then
             mv -f -- "$staging_dir/$asset" "$theme_dir/$asset"
@@ -147,9 +138,7 @@ run_spicetify_setup() {
 
     printf 'Applying Spicetify…\n'
     spicetify config spotify_path "$spotify_path" expose_apis 1 \
-        custom_apps marketplace \
-        extensions beautiful_lyrics.mjs- \
-        extensions "${extensions[0]}" extensions "${extensions[1]}" extensions "${extensions[2]}"
+        custom_apps marketplace
     if [[ "$appearance" == textui ]]; then
         spicetify config current_theme "$theme_name" color_scheme Spotify inject_css 1 replace_colors 1
     else
