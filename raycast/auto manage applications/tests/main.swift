@@ -361,7 +361,146 @@ do {
     expect(engine.dueActions(now: 183) == current, "current absence can retry after completion")
 }
 
-print("All Auto Manage Applications tests passed.")
+do {
+    expect(screenOffBundleIDs == ["company.thebrowser.dia", "notion.id", "local.whiteboard.desktop", "com.pedanticdesign.myday",
+                                  "com.spotify.client", "com.apple.finder", "com.apple.MobileSMS", "md.obsidian"], "screen-off targets are exactly the eight approved bundle IDs")
+    expect(!screenOffBundleIDs.contains("us.zoom.xos") && !screenOffBundleIDs.contains("com.obsproject.obs-studio") && !screenOffBundleIDs.contains("com.blob.app"), "Zoom, OBS and Blob are excluded")
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("screen-off-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let policyPath = directory.appendingPathComponent("screen-off-policy.json").path
+    let statePath = directory.appendingPathComponent("screen-off-state.json").path
+    try Data("{\"version\":1,\"enabled\":true,\"bundleIDs\":[\"notion.id\",\"com.apple.finder\"]}".utf8).write(to: URL(fileURLWithPath: policyPath))
+    if case let .valid(policy, _) = readScreenOffPolicy(at: policyPath) {
+        expect(policy.enabled && Set(policy.bundleIDs) == ["notion.id", "com.apple.finder"], "valid screen-off policy loads")
+    } else { fatalError("valid screen-off policy must load") }
+    for invalid in ["{}", "{", "{\"version\":2,\"enabled\":true,\"bundleIDs\":[\"notion.id\"]}",
+                    "{\"version\":1,\"enabled\":true,\"bundleIDs\":[]}",
+                    "{\"version\":1,\"enabled\":true,\"bundleIDs\":[\"notion.id\",\"notion.id\"]}",
+                    "{\"version\":1,\"enabled\":1,\"bundleIDs\":[\"notion.id\"]}",
+                    "{\"version\":1,\"enabled\":true,\"bundleIDs\":[\"us.zoom.xos\"]}"] {
+        try Data(invalid.utf8).write(to: URL(fileURLWithPath: policyPath))
+        if case .invalid = readScreenOffPolicy(at: policyPath) {} else { fatalError("invalid policy must be rejected: \(invalid)") }
+    }
+    try Data(repeating: 120, count: 65_537).write(to: URL(fileURLWithPath: policyPath))
+    if case .invalid = readScreenOffPolicy(at: policyPath) {} else { fatalError("oversized policy must be rejected") }
+    expect(!writeScreenOffState(ScreenOffState(), at: directory.appendingPathComponent("missing/state.json").path), "state persistence failure is reported")
+    expect(writeScreenOffState(ScreenOffState(suppressedBundleIDs: ["notion.id", "com.apple.finder"]), at: statePath), "state persists atomically")
+    var info = stat()
+    expect(lstat(statePath, &info) == 0 && (info.st_mode & 0o777) == 0o600, "state file has private mode")
+    if case let .valid(state, _) = readScreenOffState(at: statePath, allowedIDs: ["notion.id"]) {
+        expect(state.suppressedBundleIDs == ["notion.id"], "persisted suppression intersects the current policy")
+    } else { fatalError("valid state must load") }
+    let symlink = directory.appendingPathComponent("state-link").path
+    try FileManager.default.createSymbolicLink(atPath: symlink, withDestinationPath: statePath)
+    if case .invalid = readScreenOffState(at: symlink, allowedIDs: screenOffBundleIDs) {} else { fatalError("symlink state must be rejected") }
+    try Data(repeating: 120, count: 65_537).write(to: URL(fileURLWithPath: statePath))
+    if case .invalid = readScreenOffState(at: statePath, allowedIDs: screenOffBundleIDs) {} else { fatalError("oversized state must be rejected") }
+    expect(writeScreenOffState(ScreenOffState(suppressedBundleIDs: ["notion.id", "com.apple.finder"]), at: statePath), "valid state can replace oversized state")
+    expect(writeScreenOffState(ScreenOffState(suppressedBundleIDs: ["md.obsidian"]), at: symlink), "atomic state replacement does not follow a symlink")
+    var replaced = stat()
+    expect(lstat(symlink, &replaced) == 0 && (replaced.st_mode & S_IFMT) == S_IFREG && (replaced.st_mode & 0o777) == 0o600, "state writer atomically replaces a symlink without following it")
+    if case let .valid(state, _) = readScreenOffState(at: statePath, allowedIDs: screenOffBundleIDs) { expect(state.suppressedBundleIDs == ["notion.id", "com.apple.finder"], "symlink replacement does not mutate the original target") } else { fatalError("original state target remains valid") }
+}
+
+do {
+    var cycle = ScreenCyclePolicy()
+    cycle.establishBaseline(.awake)
+    expect(cycle.observe(.awake) == nil, "startup awake baseline does not start a cleanup pass")
+    let generation = cycle.observe(.asleep)
+    expect(generation == 1, "actual awake-to-asleep transition starts a cycle")
+    expect(cycle.observe(.asleep) == nil, "duplicate sleep observation does not start another cycle")
+    let identity = ProcessIdentity(pid: 42, launchedAt: 123)
+    expect(cycle.markAttempt(identity, generation: 1), "first graceful request can be marked")
+    expect(cycle.hasAttemptedInCurrentDarkCycle(identity), "same-cycle timed quit suppression depends on process identity, not mutable policy membership")
+    expect(!cycle.markAttempt(identity, generation: 1), "same identity is attempted once per dark cycle")
+    expect(cycle.markAttempt(ProcessIdentity(pid: 42, launchedAt: 124), generation: 1), "reused PID with a new launch time is a new process identity")
+    expect(cycle.observe(.awake) == nil && !cycle.isCurrentDarkCycle(1), "wake disarms pending dark-cycle action")
+    expect(!cycle.hasAttemptedInCurrentDarkCycle(identity), "wake releases same-cycle timed quit suppression")
+    expect(cycle.observe(.asleep) == 2 && cycle.markAttempt(identity, generation: 2), "later screen cycle can request once again")
+    var darkStartup = ScreenCyclePolicy()
+    darkStartup.establishBaseline(.asleep)
+    expect(darkStartup.observe(.asleep) == nil, "startup dark baseline does not quit apps")
+    var unknownStartup = ScreenCyclePolicy()
+    unknownStartup.establishBaseline(.unknown)
+    expect(unknownStartup.awaitingBaseline, "unknown startup retains baseline confirmation")
+    expect(unknownStartup.observe(.unknown) == nil && unknownStartup.awaitingBaseline, "unknown startup query keeps waiting")
+    expect(unknownStartup.observe(.awake) == nil && !unknownStartup.awaitingBaseline, "confirmed startup awake establishes baseline without cleanup")
+    expect(unknownStartup.observe(.asleep) == 1, "first screen-off after recovered startup begins cleanup")
+    var unknownDarkStartup = ScreenCyclePolicy()
+    expect(unknownDarkStartup.observe(.asleep) == nil && !unknownDarkStartup.awaitingBaseline, "confirmed dark startup establishes baseline without cleanup")
+}
+
+do {
+    var engine = OpenTimingEngine()
+    let settings = ["notion.id": app(open: 1), "other.app": app(open: 1)]
+    engine.synchronize(running: [], settings: settings, now: 0, suppressed: ["notion.id"])
+    expect(engine.dueActions(now: 60).map(\.bundleID) == ["other.app"], "suppressed ID is filtered from Auto Open timing")
+    engine.clearAbsence(for: "notion.id")
+    engine.synchronize(running: [], settings: settings, now: 60)
+    expect(engine.dueActions(now: 119).contains(where: { $0.bundleID == "notion.id" }) == false, "released suppression starts a fresh Auto Open absence interval")
+    expect(engine.dueActions(now: 120).contains(where: { $0.bundleID == "notion.id" }), "released ID can resume Auto Open after its interval")
+}
+
+do {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("screen-off-recovery-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let policyPath = directory.appendingPathComponent("screen-off-policy.json")
+    let statePath = directory.appendingPathComponent("screen-off-state.json").path
+    let saved = ScreenOffState(suppressedBundleIDs: ["notion.id", "com.apple.finder"])
+    func setPolicy(enabled: Bool, ids: [String]) throws {
+        let data = try JSONSerialization.data(withJSONObject: ["version": 1, "enabled": enabled, "bundleIDs": ids])
+        try data.write(to: policyPath, options: .atomic)
+    }
+    expect(writeScreenOffState(saved, at: statePath), "recovery fixture persists")
+    try Data("{".utf8).write(to: policyPath)
+    let restarted = Monitor(supportPath: directory.path)
+    restarted.reloadScreenFiles()
+    expect(restarted.screenState == saved, "invalid policy on restart retains approved persisted suppression")
+    var engine = OpenTimingEngine()
+    engine.synchronize(running: [], settings: ["notion.id": app(open: 1)], now: 0,
+                       suppressed: restarted.screenState.suppressedBundleIDs)
+    expect(engine.dueActions(now: 60).isEmpty, "invalid policy recovery cannot reopen a suppressed app")
+    try Data("{".utf8).write(to: URL(fileURLWithPath: statePath))
+    let invalidRestart = Monitor(supportPath: directory.path)
+    invalidRestart.reloadScreenFiles()
+    expect(invalidRestart.screenState.suppressedBundleIDs == screenOffBundleIDs, "invalid policy and state fail closed within the approved allowlist")
+    let invalidData = try Data(contentsOf: URL(fileURLWithPath: statePath))
+    expect(invalidData == Data("{".utf8), "invalid recovery does not overwrite corrupt evidence")
+
+    for ids in [Array(saved.suppressedBundleIDs), ["com.apple.finder"]] {
+        expect(writeScreenOffState(saved, at: statePath), "reset persisted suppression")
+        let enabled = ids.count == 1
+        try setPolicy(enabled: enabled, ids: ids)
+        let monitor = Monitor(supportPath: directory.path)
+        monitor.reloadScreenFiles()
+        let expected: Set<String> = enabled ? ["com.apple.finder"] : []
+        expect(monitor.screenState.suppressedBundleIDs == expected, "startup applies disabled or narrower policy")
+        try setPolicy(enabled: true, ids: Array(saved.suppressedBundleIDs))
+        monitor.reloadScreenFiles()
+        expect(monitor.screenState.suppressedBundleIDs == expected, "re-enable does not resurrect removed suppression without screen sleep")
+    }
+    expect(writeScreenOffState(saved, at: statePath), "reset state before removed-policy startup")
+    try FileManager.default.removeItem(at: policyPath)
+    let removed = Monitor(supportPath: directory.path)
+    removed.reloadScreenFiles()
+    try setPolicy(enabled: true, ids: Array(saved.suppressedBundleIDs))
+    removed.reloadScreenFiles()
+    expect(removed.screenState.suppressedBundleIDs.isEmpty, "policy removal at startup persists the release")
+}
+
+do {
+    var cycle = ScreenCyclePolicy()
+    cycle.establishBaseline(.awake)
+    expect(cycle.observe(.asleep) == 1, "first dark cycle starts")
+    cycle.beginWakeConfirmation()
+    expect(!cycle.isCurrentDarkCycle(1), "wake disarms the old dark cycle immediately")
+    expect(cycle.observe(.unknown) == nil && cycle.awaitingWake, "unknown wake query retains confirmation")
+    expect(cycle.observe(.asleep) == nil && cycle.awaitingWake, "lagging sleep query cannot start cleanup from wake")
+    expect(cycle.observe(.awake) == nil && !cycle.awaitingWake, "later awake query rearms normal transitions")
+    expect(cycle.observe(.asleep) == 2, "next screen-off starts a new cycle without application activation")
+}
 
 do {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -425,64 +564,4 @@ do {
     print("Config: 101 stable observations = 1 full read; force = 2; atomic = 3; same-size edit = 4.")
 }
 
-final class ApplicationFixture: NSObject {
-    let token: Int
-    init(_ token: Int) { self.token = token }
-    override var hash: Int { token }
-    override func isEqual(_ object: Any?) -> Bool { (object as? ApplicationFixture)?.token == token }
-}
-
-do {
-    var cache = ApplicationMetadataCache()
-    let owner = ApplicationFixture(1)
-    var identities = 0, bundles = 0, checks = 0
-    var terminated = false, enabled = true
-    var processIdentity: ProcessIdentity? = first.identity
-    var bundle: String? = first.bundleID
-    func observe(_ owners: [ApplicationFixture]) -> ApplicationSnapshot {
-        cache.observe(owners, isTerminated: { _ in checks += 1; return terminated }, needsIdentity: { _ in enabled },
-                      loadIdentity: { _ in identities += 1; return processIdentity },
-                      loadBundleID: { _ in bundles += 1; return bundle })
-    }
-    for _ in 0..<100 {
-        let snapshot = observe([owner])
-        expect(snapshot.processes.map(\.identity) == [first.identity] && snapshot.runningBundles == [first.bundleID], "shared snapshot supplies both engines")
-    }
-    expect(identities == 1 && bundles == 1 && checks == 100, "stable metadata once; liveness every tick")
-    _ = observe([ApplicationFixture(1)])
-    expect(identities == 1, "equal wrappers reuse metadata")
-    processIdentity = identity(first.identity.pid, 2)
-    expect(observe([ApplicationFixture(2)]).processes[0].identity != first.identity, "PID reuse reloads")
-    _ = observe([]); _ = observe([owner])
-    expect(identities == 3, "removal prunes")
-    cache.invalidate(ApplicationFixture(1)); _ = observe([owner])
-    expect(identities == 4, "equal lifecycle owner invalidates")
-    cache.clear(); _ = observe([owner])
-    expect(identities == 5, "wake clears")
-    terminated = true
-    expect(observe([owner]).runningBundles.isEmpty, "termination immediately removes membership")
-    terminated = false; _ = observe([owner])
-    expect(identities == 6, "termination prunes")
-    cache.clear(); processIdentity = nil
-    let initialIdentities = identities, initialBundles = bundles
-    for _ in 0..<100 {
-        let snapshot = observe([owner])
-        expect(snapshot.processes.isEmpty && snapshot.runningBundles == [first.bundleID], "missing launch visible to open")
-    }
-    expect(identities == initialIdentities + 100 && bundles == initialBundles + 1, "retry missing identity only")
-    cache.clear(); processIdentity = first.identity; bundle = nil
-    let beforeIdentity = identities, beforeBundle = bundles
-    _ = observe([owner]); _ = observe([owner])
-    expect(identities == beforeIdentity && bundles == beforeBundle + 2, "unknown bundle retries without identity work")
-    bundle = first.bundleID; enabled = false
-    let disabledCount = identities
-    var engine = TimingEngine()
-    update(&engine, observe([owner]).processes, [first.bundleID: app(open: 1)], 99, 0)
-    expect(identities == disabledCount && due(engine, 1000).isEmpty, "open-only rules skip identity work")
-    enabled = true
-    let snapshot = observe([owner])
-    expect(identities == disabledCount + 1, "enable immediately loads identity")
-    update(&engine, snapshot.processes, configured, 99, 1001)
-    expect(due(engine, 1060).isEmpty && due(engine, 1061).count == 1, "enable starts fresh process timer")
-    print("Applications: 100 stable = 1 identity + 1 bundle load, 100 liveness checks; partial = 100 identity + 1 bundle load.")
-}
+print("All Auto Manage Applications tests passed.")

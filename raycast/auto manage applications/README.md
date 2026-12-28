@@ -30,7 +30,7 @@ npm run install:local
 - **Foreground** A foreground application never accumulates background time. Leaving the foreground starts a fresh interval for that process; each process is tracked separately.
 - **Independent timers** Changing an enabled flag or duration resets the affected rule's timer. An unchanged sibling rule keeps its timer. When Minimize and Quit are both due for one process, Minimize is attempted first.
 - **Resets** Process launch, service restart, system wake, and unavailable or invalid configuration start fresh intervals. An unknown foreground application resets the Quit and Minimize timers. Exited processes are discarded.
-- **Background work** The one-second observation clock remains unchanged. Valid configuration parses are reused only while the full file stamp matches. Running-app metadata uses macOS application equality, retains known bundle IDs, and loads launch identity only for enabled Quit or Minimize rules. Missing fields retry each tick; exited apps and lifecycle notifications invalidate entries. Both timing engines use one membership snapshot. Every action still performs an uncached configuration read and fresh process checks.
+- **Background work** The helper checks enabled timed rules every second and queries macOS only for apps with those rules. Quit and Minimize still require a live process identity. Valid decoded configuration is reused while the full file stamp matches, and actions still perform an uncached configuration read and fresh process checks.
 - **Actions** Before acting, the helper checks the current file, process identity, settings, and foreground application again. Quit uses macOS's graceful termination request, never force quit. Minimize uses Accessibility on application windows and never falls back to quitting.
 - **Auto Open** Tracks absence by bundle ID and requests a hidden, nonactivating launch after the saved interval. It skips running apps. The launch requests no Recents entry or startup windows. Apps control their startup UI and may open windows anyway.
 - **Auto Maximize** Hammerspoon maximizes eligible windows when they open, including when an application launches. It waits briefly for layout to settle and keeps each window in the normal desktop space. When the module loads, it also processes eligible existing windows. Edits apply to future window events.
@@ -67,8 +67,12 @@ Run the configuration, Raycast action, and standalone Swift timing checks withou
 node --test tests/config.test.cjs tests/ui.test.cjs
 ./node_modules/.bin/tsc --noEmit
 python3 tests/maximize_test.py
-swiftc swift/TimingEngine.swift swift/Configuration.swift swift/ApplicationMetadataCache.swift tests/main.swift -o "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
+swiftc swift/TimingEngine.swift swift/Configuration.swift swift/ScreenOffPolicy.swift swift/Monitor.swift tests/main.swift -o "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
 "${TMPDIR:-/tmp}/auto-manage-applications-tests-$$"
 ```
 
 The Raycast checks use a scratch config and exercise action props and navigation with mocks. The Python test uses the installed Hammerspoon LuaSkin library to run the maximize module with mocked Hammerspoon APIs. Native Raycast rendering, macOS prompts, and live window actions require separate testing.
+
+## Screen-off cleanup
+
+An optional screen-off policy can request graceful termination of Dia, Notion, Whiteboard, MyDay, Spotify, Finder, Messages and Obsidian when all online displays go to sleep. Apps stay closed after wake. Selected IDs remain suppressed from Auto Open until they activate while screens are awake. Zoom, OBS and Blob are excluded. See [screen-off cleanup](../../docs/screen-off-app-cleanup.md) for configuration, limits and verification details.
