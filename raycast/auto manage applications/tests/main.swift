@@ -361,4 +361,75 @@ do {
     expect(engine.dueActions(now: 183) == current, "current absence can retry after completion")
 }
 
+do {
+    expect(screenOffBundleIDs == ["company.thebrowser.dia", "notion.id", "local.whiteboard.desktop", "com.pedanticdesign.myday",
+                                  "com.spotify.client", "com.apple.finder", "com.apple.MobileSMS", "md.obsidian"], "screen-off targets are exactly the eight approved bundle IDs")
+    expect(!screenOffBundleIDs.contains("us.zoom.xos") && !screenOffBundleIDs.contains("com.obsproject.obs-studio") && !screenOffBundleIDs.contains("com.blob.app"), "Zoom, OBS and Blob are excluded")
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("screen-off-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let policyPath = directory.appendingPathComponent("screen-off-policy.json").path
+    let statePath = directory.appendingPathComponent("screen-off-state.json").path
+    try Data("{\"version\":1,\"enabled\":true,\"bundleIDs\":[\"notion.id\",\"com.apple.finder\"]}".utf8).write(to: URL(fileURLWithPath: policyPath))
+    if case let .valid(policy, _) = readScreenOffPolicy(at: policyPath) {
+        expect(policy.enabled && Set(policy.bundleIDs) == ["notion.id", "com.apple.finder"], "valid screen-off policy loads")
+    } else { fatalError("valid screen-off policy must load") }
+    for invalid in ["{}", "{", "{\"version\":2,\"enabled\":true,\"bundleIDs\":[\"notion.id\"]}",
+                    "{\"version\":1,\"enabled\":true,\"bundleIDs\":[]}",
+                    "{\"version\":1,\"enabled\":true,\"bundleIDs\":[\"notion.id\",\"notion.id\"]}",
+                    "{\"version\":1,\"enabled\":1,\"bundleIDs\":[\"notion.id\"]}",
+                    "{\"version\":1,\"enabled\":true,\"bundleIDs\":[\"us.zoom.xos\"]}"] {
+        try Data(invalid.utf8).write(to: URL(fileURLWithPath: policyPath))
+        if case .invalid = readScreenOffPolicy(at: policyPath) {} else { fatalError("invalid policy must be rejected: \(invalid)") }
+    }
+    try Data(repeating: 120, count: 65_537).write(to: URL(fileURLWithPath: policyPath))
+    if case .invalid = readScreenOffPolicy(at: policyPath) {} else { fatalError("oversized policy must be rejected") }
+    expect(!writeScreenOffState(ScreenOffState(), at: directory.appendingPathComponent("missing/state.json").path), "state persistence failure is reported")
+    expect(writeScreenOffState(ScreenOffState(suppressedBundleIDs: ["notion.id", "com.apple.finder"]), at: statePath), "state persists atomically")
+    var info = stat()
+    expect(lstat(statePath, &info) == 0 && (info.st_mode & 0o777) == 0o600, "state file has private mode")
+    if case let .valid(state, _) = readScreenOffState(at: statePath, allowedIDs: ["notion.id"]) {
+        expect(state.suppressedBundleIDs == ["notion.id"], "persisted suppression intersects the current policy")
+    } else { fatalError("valid state must load") }
+    let symlink = directory.appendingPathComponent("state-link").path
+    try FileManager.default.createSymbolicLink(atPath: symlink, withDestinationPath: statePath)
+    if case .invalid = readScreenOffState(at: symlink, allowedIDs: screenOffBundleIDs) {} else { fatalError("symlink state must be rejected") }
+    try Data(repeating: 120, count: 65_537).write(to: URL(fileURLWithPath: statePath))
+    if case .invalid = readScreenOffState(at: statePath, allowedIDs: screenOffBundleIDs) {} else { fatalError("oversized state must be rejected") }
+    expect(writeScreenOffState(ScreenOffState(suppressedBundleIDs: ["notion.id", "com.apple.finder"]), at: statePath), "valid state can replace oversized state")
+    expect(writeScreenOffState(ScreenOffState(suppressedBundleIDs: ["md.obsidian"]), at: symlink), "atomic state replacement does not follow a symlink")
+    var replaced = stat()
+    expect(lstat(symlink, &replaced) == 0 && (replaced.st_mode & S_IFMT) == S_IFREG && (replaced.st_mode & 0o777) == 0o600, "state writer atomically replaces a symlink without following it")
+    if case let .valid(state, _) = readScreenOffState(at: statePath, allowedIDs: screenOffBundleIDs) { expect(state.suppressedBundleIDs == ["notion.id", "com.apple.finder"], "symlink replacement does not mutate the original target") } else { fatalError("original state target remains valid") }
+}
+
+do {
+    var cycle = ScreenCyclePolicy()
+    cycle.establishBaseline(.awake)
+    expect(cycle.observe(.awake) == nil, "startup awake baseline does not start a cleanup pass")
+    let generation = cycle.observe(.asleep)
+    expect(generation == 1, "actual awake-to-asleep transition starts a cycle")
+    expect(cycle.observe(.asleep) == nil, "duplicate sleep observation does not start another cycle")
+    let identity = ProcessIdentity(pid: 42, launchedAt: 123)
+    expect(cycle.markAttempt(identity, generation: 1), "first graceful request can be marked")
+    expect(!cycle.markAttempt(identity, generation: 1), "same identity is attempted once per dark cycle")
+    expect(cycle.markAttempt(ProcessIdentity(pid: 42, launchedAt: 124), generation: 1), "reused PID with a new launch time is a new process identity")
+    expect(cycle.observe(.awake) == nil && !cycle.isCurrentDarkCycle(1), "wake disarms pending dark-cycle action")
+    expect(cycle.observe(.asleep) == 2 && cycle.markAttempt(identity, generation: 2), "later screen cycle can request once again")
+    var darkStartup = ScreenCyclePolicy()
+    darkStartup.establishBaseline(.asleep)
+    expect(darkStartup.observe(.asleep) == nil, "startup dark baseline does not quit apps")
+}
+
+do {
+    var engine = OpenTimingEngine()
+    let settings = ["notion.id": app(open: 1), "other.app": app(open: 1)]
+    engine.synchronize(running: [], settings: settings, now: 0, suppressed: ["notion.id"])
+    expect(engine.dueActions(now: 60).map(\.bundleID) == ["other.app"], "suppressed ID is filtered from Auto Open timing")
+    engine.clearAbsence(for: "notion.id")
+    engine.synchronize(running: [], settings: settings, now: 60)
+    expect(engine.dueActions(now: 119).contains(where: { $0.bundleID == "notion.id" }) == false, "released suppression starts a fresh Auto Open absence interval")
+    expect(engine.dueActions(now: 120).contains(where: { $0.bundleID == "notion.id" }), "released ID can resume Auto Open after its interval")
+}
+
 print("All Auto Manage Applications tests passed.")

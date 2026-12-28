@@ -136,10 +136,10 @@ struct OpenTimingEngine {
 
     mutating func reset() { states.removeAll() }
 
-    mutating func synchronize(running: Set<String>, settings: [String: AppSettings]?, now: TimeInterval) {
+    mutating func synchronize(running: Set<String>, settings: [String: AppSettings]?, now: TimeInterval, suppressed: Set<String> = []) {
         guard let settings else { reset(); return }
         var next: [String: State] = [:]
-        for (bundleID, configured) in settings where configured.open.enabled && !running.contains(bundleID) {
+        for (bundleID, configured) in settings where configured.open.enabled && !running.contains(bundleID) && !suppressed.contains(bundleID) {
             let rule = configured.open
             if let old = states[bundleID], old.settings == rule, now >= old.since {
                 next[bundleID] = old
@@ -148,6 +148,10 @@ struct OpenTimingEngine {
             }
         }
         states = next
+    }
+
+    mutating func clearAbsence(for bundleID: String) {
+        states.removeValue(forKey: bundleID)
     }
 
     func dueActions(now: TimeInterval) -> [DueOpen] {

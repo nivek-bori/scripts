@@ -1,54 +1,112 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 import Foundation
 
 final class Monitor {
     private let workspace = NSWorkspace.shared
-    private let configPath = NSHomeDirectory() + "/Library/Application Support/Auto Manage Applications/config.json"
+    private let supportPath = NSHomeDirectory() + "/Library/Application Support/Auto Manage Applications"
+    private var configPath: String { supportPath + "/config.json" }
+    private var screenPolicyPath: String { supportPath + "/screen-off-policy.json" }
+    private var screenStatePath: String { supportPath + "/screen-off-state.json" }
     private var engine = TimingEngine()
     private var openEngine = OpenTimingEngine()
     private var pendingOpens: Set<String> = []
     private var stamp: FileStamp?
+    private var policyStamp: FileStamp?
+    private var stateStamp: FileStamp?
+    private var observedPolicyStamp: FileStamp?
+    private var observedStateStamp: FileStamp?
+    private var screenPolicy: ScreenOffPolicy?
+    private var screenState = ScreenOffState()
+    private var screenCycle = ScreenCyclePolicy()
+    private var acceptedScreenOff: Set<ProcessIdentity> = []
     private var invalidReported = false
+    private var policyErrorReported = false
+    private var policyInvalid = false
+    private var stateErrorReported = false
     private var loggedFailures: Set<ProcessRuleKey> = []
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
-    private var sleeping = false
+    private var screenConfirmationPending = false
+    private var systemSleeping = false
 
     func start() {
+        screenCycle.establishBaseline(currentDisplayState())
+        reloadScreenFiles()
         let center = workspace.notificationCenter
         observers.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
+            guard let self else { return }
             if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                let identity = Self.identity(app) {
-                self?.engine.activated(identity)
-                for mode in ProcessMode.allCases {
-                    self?.loggedFailures.remove(ProcessRuleKey(identity: identity, mode: mode))
+                self.engine.activated(identity)
+                for mode in ProcessMode.allCases { self.loggedFailures.remove(ProcessRuleKey(identity: identity, mode: mode)) }
+                self.refreshScreenFilesIfChanged()
+                if self.currentDisplayState() == .awake, let bundleID = app.bundleIdentifier {
+                    _ = self.screenCycle.observe(.awake)
+                    self.releaseSuppression(bundleID)
                 }
             }
+            self.tick()
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in self?.tick() })
+        observers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
+            self?.reportTermination(notification)
             self?.tick()
         })
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.tick() })
-        }
-        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.sleeping = true
-            self?.engine.reset()
-            self?.openEngine.reset()
-            self?.loggedFailures.removeAll()
+        observers.append(center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.screenConfirmationPending = true
+            self.observeDisplayState()
         })
+        observers.append(center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.screenConfirmationPending = false
+            _ = self.screenCycle.observe(self.currentDisplayState())
+            self.tick()
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.systemSleeping = true; self?.resetTimedRules() })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.sleeping = false
-            self?.engine.reset()
-            self?.openEngine.reset()
-            self?.loggedFailures.removeAll()
+            self?.systemSleeping = false
+            self?.resetTimedRules()
             self?.tick()
         })
         tick()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if self.screenConfirmationPending { self.observeDisplayState() }
+            self.tick()
+        }
     }
 
-    private static func identity(_ app: NSRunningApplication) -> ProcessIdentity? {
-        guard let launched = app.launchDate, app.processIdentifier > 0, !app.isTerminated else { return nil }
+    private var isDark: Bool { screenCycle.isCurrentDarkCycle(screenCycle.generation) }
+
+    private func resetTimedRules() {
+        engine.reset()
+        openEngine.reset()
+        loggedFailures.removeAll()
+    }
+
+    private func currentDisplayState() -> ScreenCyclePolicy.DisplayState {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return .unknown }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &displays, &count) == .success, count > 0, count <= UInt32(displays.count) else { return .unknown }
+        return displays.prefix(Int(count)).allSatisfy { CGDisplayIsAsleep($0) != 0 } ? .asleep : .awake
+    }
+
+    private func observeDisplayState() {
+        let state = currentDisplayState()
+        if state == .unknown || (screenConfirmationPending && state != .asleep) { return }
+        screenConfirmationPending = false
+        if let generation = screenCycle.observe(state), let policy = effectivePolicy {
+            acceptedScreenOff.removeAll()
+            beginScreenOffCycle(policy: policy, generation: generation)
+        }
+    }
+
+    private static func identity(_ app: NSRunningApplication, allowTerminated: Bool = false) -> ProcessIdentity? {
+        guard let launched = app.launchDate, app.processIdentifier > 0, allowTerminated || !app.isTerminated else { return nil }
         return ProcessIdentity(pid: app.processIdentifier, launchedAt: launched.timeIntervalSince1970)
     }
 
@@ -56,6 +114,119 @@ final class Monitor {
         if let data = ("Auto Manage Application: " + message + "\n").data(using: .utf8) {
             try? FileHandle.standardError.write(contentsOf: data)
         }
+    }
+
+    private func reloadScreenFiles() {
+        let previousEffectivePolicyIDs = effectivePolicyIDs
+        let hadPolicy = screenPolicy != nil
+        switch readScreenOffPolicy(at: screenPolicyPath) {
+        case .unavailable:
+            screenPolicy = nil
+            policyStamp = nil
+            policyInvalid = false
+            policyErrorReported = false
+        case .invalid:
+            policyInvalid = true
+            policyStamp = nil
+            if !policyErrorReported { log("Screen-off policy is invalid; screen-off actions are paused."); policyErrorReported = true }
+        case let .valid(policy, freshStamp):
+            policyErrorReported = false
+            policyInvalid = false
+            if freshStamp != policyStamp || screenPolicy != policy {
+                screenPolicy = policy
+                policyStamp = freshStamp
+            }
+        }
+        switch readScreenOffState(at: screenStatePath, allowedIDs: policyInvalid ? screenState.suppressedBundleIDs.union(effectivePolicyIDs) : effectivePolicyIDs) {
+        case .unavailable:
+            screenState = ScreenOffState()
+            stateStamp = nil
+            stateErrorReported = false
+        case .invalid:
+            screenState = ScreenOffState(suppressedBundleIDs: effectivePolicyIDs)
+            stateStamp = nil
+            if !stateErrorReported { log("Screen-off state is invalid; selected apps are conservatively suppressed."); stateErrorReported = true }
+        case let .valid(state, freshStamp):
+            stateErrorReported = false
+            screenState = state
+            stateStamp = freshStamp
+        }
+        if hadPolicy && previousEffectivePolicyIDs != effectivePolicyIDs { _ = persistScreenState(force: true) }
+    }
+
+    private var screenPolicyIDs: Set<String> { Set(screenPolicy?.bundleIDs ?? []) }
+    private var effectivePolicyIDs: Set<String> { guard screenPolicy?.enabled == true else { return [] }; return screenPolicyIDs }
+    private var effectivePolicy: ScreenOffPolicy? { !policyInvalid && screenPolicy?.enabled == true ? screenPolicy : nil }
+
+    @discardableResult private func persistScreenState(force: Bool = false) -> Bool {
+        if !force, case let .valid(existing, existingStamp) = readScreenOffState(at: screenStatePath, allowedIDs: effectivePolicyIDs), existing == screenState {
+            stateStamp = existingStamp
+            observedStateStamp = existingStamp
+            stateErrorReported = false
+            return true
+        }
+        guard writeScreenOffState(screenState, at: screenStatePath) else {
+            if !stateErrorReported { log("Could not persist screen-off state; screen-off quits are paused."); stateErrorReported = true }
+            return false
+        }
+        if case let .valid(_, freshStamp) = readScreenOffState(at: screenStatePath, allowedIDs: effectivePolicyIDs) { stateStamp = freshStamp; observedStateStamp = freshStamp }
+        stateErrorReported = false
+        return true
+    }
+
+    private func releaseSuppression(_ bundleID: String) {
+        guard screenState.suppressedBundleIDs.remove(bundleID) != nil else { return }
+        if persistScreenState() { openEngine.clearAbsence(for: bundleID) }
+        else { screenState.suppressedBundleIDs.insert(bundleID) }
+    }
+
+    private func beginScreenOffCycle(policy: ScreenOffPolicy, generation: UInt64) {
+        refreshScreenFilesIfChanged()
+        guard policy.enabled, effectivePolicy == policy, screenCycle.isCurrentDarkCycle(generation), currentDisplayState() == .asleep else { return }
+        let selected = workspace.runningApplications.compactMap { app -> (NSRunningApplication, ProcessIdentity, String)? in
+            guard let id = app.bundleIdentifier, policy.bundleIDs.contains(id), let identity = Self.identity(app) else { return nil }
+            return (app, identity, id)
+        }
+        screenState.suppressedBundleIDs.formUnion(policy.bundleIDs)
+        guard persistScreenState() else { return }
+        for bundleID in policy.bundleIDs { openEngine.clearAbsence(for: bundleID) }
+        for (app, identity, bundleID) in selected {
+            guard screenCycle.isCurrentDarkCycle(generation), currentDisplayState() == .asleep, app.bundleIdentifier == bundleID,
+                  let current = NSRunningApplication(processIdentifier: identity.pid),
+                  Self.identity(current) == identity, current.bundleIdentifier == bundleID,
+                  screenCycle.markAttempt(identity, generation: generation) else { continue }
+            let accepted = current.terminate()
+            if accepted { acceptedScreenOff.insert(identity) }
+            log("Screen-off quit request for \(bundleID) \(accepted ? "accepted" : "refused") (pid \(identity.pid)).")
+        }
+        tick()
+    }
+
+    private func reportTermination(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              let identity = Self.identity(app, allowTerminated: true), let bundleID = app.bundleIdentifier,
+              effectivePolicyIDs.contains(bundleID), acceptedScreenOff.remove(identity) != nil else { return }
+        log("Screen-off quit confirmed for \(bundleID) (pid \(identity.pid)).")
+    }
+
+
+    private func diskStamp(_ path: String) -> FileStamp? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        return FileStamp(info)
+    }
+
+    private func refreshScreenFilesIfChanged() {
+        let policyOnDisk = diskStamp(screenPolicyPath)
+        let stateOnDisk = diskStamp(screenStatePath)
+        guard policyOnDisk != observedPolicyStamp || stateOnDisk != observedStateStamp else { return }
+        observedPolicyStamp = policyOnDisk
+        observedStateStamp = stateOnDisk
+        reloadScreenFiles()
+        let policyAfter = diskStamp(screenPolicyPath)
+        let stateAfter = diskStamp(screenStatePath)
+        if policyAfter == policyOnDisk { observedPolicyStamp = policyAfter }
+        if stateAfter == stateOnDisk { observedStateStamp = stateAfter }
     }
 
     private func currentConfiguration() -> (Configuration, FileStamp)? {
@@ -84,8 +255,8 @@ final class Monitor {
     }
 
     private func tick() {
-        guard !sleeping else { return }
-        guard let (configuration, tickStamp) = currentConfiguration() else { return }
+        refreshScreenFilesIfChanged()
+        guard !systemSleeping, let (configuration, tickStamp) = currentConfiguration() else { return }
         let running = workspace.runningApplications
         let processes = running.compactMap { app -> ManagedProcess? in
             guard let identity = Self.identity(app), let bundleID = app.bundleIdentifier else { return nil }
@@ -97,11 +268,13 @@ final class Monitor {
         engine.synchronize(processes: processes, settings: configuration.apps,
                            frontmostPID: workspace.frontmostApplication?.processIdentifier, now: now)
         openEngine.synchronize(running: Set(running.filter { !$0.isTerminated }.compactMap(\.bundleIdentifier)),
-                               settings: configuration.apps, now: now)
+                               settings: configuration.apps, now: now,
+                               suppressed: screenState.suppressedBundleIDs)
         for action in openEngine.dueActions(now: now) {
             openApplication(action, stamp: tickStamp)
         }
         for action in engine.dueActions(now: now) {
+            if action.mode == .quit, isDark, effectivePolicyIDs.contains(action.bundleID), screenCycle.attempted.contains(action.identity) { continue }
             guard let succeeded = perform(action, stamp: tickStamp) else { continue }
             engine.record(action, succeeded: succeeded || action.mode == .quit,
                           now: ProcessInfo.processInfo.systemUptime)
@@ -115,7 +288,7 @@ final class Monitor {
     }
 
     private func openApplication(_ action: DueOpen, stamp expectedStamp: FileStamp) {
-        guard !sleeping, !pendingOpens.contains(action.bundleID),
+        guard !systemSleeping, !screenState.suppressedBundleIDs.contains(action.bundleID), !pendingOpens.contains(action.bundleID),
               let (configuration, currentStamp) = currentConfiguration(), currentStamp == expectedStamp,
               configuration.apps[action.bundleID]?.open == action.settings,
               openEngine.dueActions(now: ProcessInfo.processInfo.systemUptime).contains(action),
@@ -139,14 +312,18 @@ final class Monitor {
         event.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: AEKeyword(keyAELaunchedAsLogInItem))
         options.appleEvent = event
         pendingOpens.insert(action.bundleID)
-        workspace.openApplication(at: url, configuration: options) { [weak self] _, error in
+        let cycleAtRequest = screenCycle.generation
+        workspace.openApplication(at: url, configuration: options) { [weak self] app, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.pendingOpens.remove(action.bundleID)
                 if let error { self.log("Could not open \(action.bundleID): \(error.localizedDescription)") }
-                guard !self.sleeping, let (configuration, _) = self.currentConfiguration(),
+                if self.isDark && self.screenCycle.generation != cycleAtRequest,
+                   self.effectivePolicyIDs.contains(action.bundleID), app != nil {
+                    self.log("Auto Open completion for \(action.bundleID) was left running because NSWorkspace may return an independently launched existing instance.")
+                }
+                guard !self.systemSleeping, let (configuration, _) = self.currentConfiguration(),
                       configuration.apps[action.bundleID]?.open == action.settings else { return }
-                // Rate-limit from completion too, including launches that fail slowly.
                 self.openEngine.recordAttempt(action, now: ProcessInfo.processInfo.systemUptime)
             }
         }
@@ -165,6 +342,7 @@ final class Monitor {
 
     private func perform(_ action: DueAction, stamp: FileStamp) -> Bool? {
         guard stillEligible(action, stamp: stamp) else { return nil }
+        if action.mode == .quit && isDark && effectivePolicyIDs.contains(action.bundleID) && screenCycle.attempted.contains(action.identity) { return nil }
         switch action.mode {
         case .quit:
             guard let app = NSRunningApplication(processIdentifier: action.identity.pid),
