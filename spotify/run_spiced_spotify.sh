@@ -78,10 +78,6 @@ run_spicetify_setup() {
             spotify_path="$HOME/Applications/Spotify.app/Contents/Resources"
         fi
     fi
-    if [[ "$spotify_path" != /*/Spotify.app/Contents/Resources ]]; then
-        printf 'Invalid macOS Spotify path: %s\n' "$spotify_path" >&2
-        exit 1
-    fi
     spotify_bundle=${spotify_path%/Contents/Resources}
     apps_dir="$spotify_path/Apps"
 
@@ -127,7 +123,7 @@ run_spicetify_setup() {
         fi
         run_spotx --patch-existing --script "$staging_dir/spotx.sh" -P "${spotify_bundle%/*}"
     else
-        run_spotx -P "${spotify_bundle%/*}"
+        run_spotx --script "$staging_dir/spotx.sh" -P "${spotify_bundle%/*}"
     fi
     if [[ ! -f "$apps_dir/xpui.spa" ]]; then
         printf 'SpotX did not produce Spotify app resources at %s.\n' "$apps_dir" >&2
