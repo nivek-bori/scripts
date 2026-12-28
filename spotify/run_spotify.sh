@@ -22,10 +22,10 @@ run_spotx() (
     if [[ "${1:-}" == --patch-existing ]]; then
         patch_existing=1
         shift
-        if [[ "${1:-}" == --script && -n "${2:-}" ]]; then
-            prepared_installer=$2
-            shift 2
-        fi
+    fi
+    if [[ "${1:-}" == --script && -n "${2:-}" ]]; then
+        prepared_installer=$2
+        shift 2
     fi
     case "${1:-}" in
         --interactive)
