@@ -3,8 +3,8 @@
 ## Requested result
 
 - Raycast dropdown: **Default** (`default`) and **Text UI** (`textui`). Missing argument selects Default.
-- Default means stock Spotify appearance with Spicetify/Marketplace/extensions retained. Text UI enables existing Text theme and Spotify color scheme.
-- Automatically install and enable existing `shuffle_plus.js`, `scannable.js`, `beautiful-lyrics-reborn.mjs`.
+- Default means stock Spotify appearance with Spicetify/Marketplace and the user's existing extensions retained. Text UI enables the existing Text theme and Spotify color scheme.
+- Reload does not download, install, remove, or configure extension presets. Both appearance choices leave the user's Extensions directory and configured extension list alone.
 - Marketplace navigation and rendering work after repeat reloads.
 
 ## Evidence
@@ -47,7 +47,7 @@ Files: spotify/run_spotify.sh, spotify/run_spiced_spotify.sh.
 - Existing unpacked client: move both SpotX backups to staging, `spicetify -n restore`, restore backups, run SpotX existing-install mode. Existing packed client skips initial restore.
 - Do not skip SpotX because backups exist. Force lets upstream validate/restore originals before applying fresh compatibility hooks.
 - Move SpotX backups aside again around `spicetify -n backup apply`, then restore them. Trap cleanup preserves backups on failure and recreates Apps if needed.
-- Enable expose_apis; preserve unrelated apps/extensions and existing removal of obsolete beautiful_lyrics.mjs alias.
+- Enable expose_apis and Marketplace while preserving unrelated apps and leaving all extension files and configuration untouched. The earlier removal directive for the obsolete `beautiful_lyrics.mjs` alias is superseded.
 - Sign the app without `--deep` to preserve the SpotX executable backup. Verify the complete app with `codesign --verify --deep --strict` before restarting.
 - Post-apply guard: an expanded snapshot must contain effective custom-app navigation hooks (`_renderNavLinks`, including SpotX implementation). Chunk-map presence alone is insufficient. Fail clearly if absent, without claiming reload success. Accept equivalent direct upstream injection; do not enforce a 1.3.9 version ceiling or require the particular spotxCompat identifier.
 
@@ -57,7 +57,7 @@ Extend spotify/test_reload_marketplace.sh; add a narrow wrapper test only if nec
 
 - Default/Text UI values, both-way CSS/color toggles, invalid/excess argument failures before mutation.
 - Default skips Text downloads; Text/text reuse.
-- Exact three extension files and enablement, repeat install, unrelated app/extension preservation.
+- No preset extension downloads, files, or extension configuration changes; preserve a user-selected extension file across repeated Default and Text UI runs.
 - Unpacked restore -> patch-existing -> backup/apply -> restart; packed path omits initial restore.
 - Existing-install flags exclude install/cache clearing; include force/selected path.
 - Both SpotX resource backups survive phases and failures, and exist when upstream patches. The original executable backup remains intact after signing.
@@ -77,7 +77,7 @@ Extend spotify/test_reload_marketplace.sh; add a narrow wrapper test only if nec
 - Validate Raycast dropdown in-app where available, otherwise distinguish metadata validation from UI proof.
 - Deploy reviewed files to actual Raycast checkout only after checking unrelated edits. Create PR with evidence for requested audit workflow.
 
-Both Default and a repeat reload in Text UI rendered 159 Marketplace extension cards on Spotify 1.3.14.3042. The Marketplace button navigated from Search to Marketplace. The Shuffle+ menu actions, Scannables context action, and Beautiful Lyrics page button were present. Deep, strict verification passed and both original backup hashes matched their SpotX integrity record after each reload.
+Earlier live verification included automatic Shuffle+, Scannables, and Beautiful Lyrics installation. That preset behavior and its related live results are superseded by the user's latest request: reloads must leave extensions entirely alone. Marketplace rendering, signing, backup, and SpotX compatibility findings above remain relevant.
 
 ## Scope and open points
 

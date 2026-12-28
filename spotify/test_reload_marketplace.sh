@@ -14,6 +14,7 @@ mkdir -p "$fixture/bin" "$archive" "$spotify_path/Apps" "$fixture/Spotify.app/Co
 printf 'executable-backup\n' > "$fixture/Spotify.app/Contents/MacOS/Spotify.bak"
 printf '%s\n' unrelated > "$config/CustomApps/unrelated/index.js"
 printf '%s\n' legacy > "$config/Extensions/legacy.js"
+printf '%s\n' user-selected > "$config/Extensions/user-selected.js"
 printf '%s\n' old-color > "$config/Themes/Text/color.ini"
 printf '%s\n' old-css > "$config/Themes/Text/user.css"
 cat > "$fixture/run_spotify.sh" <<'STUB'
@@ -123,11 +124,13 @@ run_case() {
     bash "$fixture/run_spiced_spotify.sh" "$@"
     assert_backups
     [[ $(cat "$config/CustomApps/unrelated/index.js") == unrelated ]]
-    [[ $(cd "$config/Extensions" && printf '%s\n' * | sort | tr '\n' ' ') == 'beautiful-lyrics-reborn.mjs legacy.js scannable.js shuffle_plus.js ' ]]
     [[ $(cat "$config/Extensions/legacy.js") == legacy ]]
+    [[ $(cat "$config/Extensions/user-selected.js") == user-selected ]]
+    [[ $(cd "$config/Extensions" && printf '%s\n' * | sort | tr '\n' ' ') == 'legacy.js user-selected.js ' ]]
     grep -q 'expose_apis 1' "$fixture/cli.log"
     grep -q 'custom_apps marketplace' "$fixture/cli.log"
-    grep -q 'extensions beautiful_lyrics.mjs- extensions shuffle_plus.js extensions scannable.js extensions beautiful-lyrics-reborn.mjs' "$fixture/cli.log"
+    ! grep -q 'extensions' "$fixture/cli.log"
+    ! grep -Eq 'shuffle%2B|scannables/scannables|beautiful-lyrics-reborn|beautiful_lyrics' "$fixture/curl.log"
     grep -q 'spotx --patch-existing --script .* -P ' "$fixture/cli.log"
     grep -q '^apply -n backup apply$' "$fixture/cli.log"
     [[ $(sed -n '1p' "$fixture/cli.log") == 'spotx '* ]]
