@@ -2,6 +2,8 @@
 
 A private macOS Root Search widget for Codex, Claude, and Blob. Each row shows the remaining allowance of the tightest general usage window. **Show AI Usage** lists the other windows, reset times, and when each provider was last read.
 
+Providers without an installed CLI are omitted from the widget. The detail command still lists them so you can diagnose setup.
+
 ## Setup
 
 Requires Raycast 2.18.1 or newer, Node.js 24 for local development, and the signed-in CLI for each provider you want to see.

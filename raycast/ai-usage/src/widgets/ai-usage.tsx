@@ -26,7 +26,8 @@ export default function AIUsageWidget() {
         </ActionPanel>
       }
     >
-      {providers.map((provider) => {
+      <Widget.EmptyState title="No provider CLIs found" subtitle="Install and sign in to Codex, Claude, or Blob" />
+      {providers.filter((provider) => snapshot[provider]?.issue !== "missing-cli").map((provider) => {
         const record = snapshot[provider];
         const window = mainWindow(record?.reading);
         const stale = Boolean(record?.reading && record.issue);
