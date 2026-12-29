@@ -16,7 +16,7 @@ export default function AIUsageWidget() {
 
   return (
     <Widget.List
-      layout={Widget.List.Layout.Rows}
+      layout={Widget.List.Layout.Tiles}
       isLoading={isLoading}
       actions={
         <ActionPanel>

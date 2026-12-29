@@ -1,6 +1,6 @@
 # AI Usage for Raycast
 
-A private macOS Root Search widget for Codex, Claude, and Blob. Each row shows the remaining allowance of the tightest general usage window. **Show AI Usage** lists the other windows, reset times, and when each provider was last read.
+A private macOS Root Search widget for Codex, Blob, and Claude. Each tile shows the remaining allowance of the tightest general usage window. At quarter- and third-width widget sizes, Raycast shows one tile per page; press ⌘⇧↑ or ⌘⇧↓ to page through providers. **Show AI Usage** lists the other windows, reset times, and when each provider was last read.
 
 Providers without an installed CLI are omitted from the widget. The detail command still lists them so you can diagnose setup.
 

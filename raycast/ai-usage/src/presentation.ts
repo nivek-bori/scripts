@@ -39,17 +39,16 @@ export function reset(window: Window, now: number): string {
 export function ring(provider: Provider, left?: number): string {
   const dark = environment.theme === "dark";
   const color = left === undefined ? (dark ? "#a4abb5" : "#68717d")
-    : left === 0 ? (dark ? "#ff7d79" : "#be3832")
-    : left <= 20 ? (dark ? "#ffb56a" : "#a65312")
+    : left <= 20 ? (dark ? "#ff6b68" : "#c52f2b")
+    : left <= 40 ? (dark ? "#ffc94b" : "#a67700")
     : dark ? "#68d8a3" : "#18764d";
-  const text = dark ? "#ecedf1" : "#262a30";
   const glyph = { codex: "M20 12 Q17 9 14 11 Q10 13 12 18 Q15 23 20 20",
     claude: "M20 12 Q17 9 14 11 Q10 13 12 18 Q15 23 20 20",
     blob: "M13 21 V11 H16.5 Q21 11 20 14 Q19.5 16 13 16 M16.5 16 Q21 16 20.5 19 Q20 21 17 21 Z" };
   const arc = left ? `<circle cx="16" cy="16" r="12.5" stroke="${color}" stroke-dasharray="${left * Math.PI / 4} 79" stroke-linecap="round" transform="rotate(-90 16 16)"/>` : "";
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-    <g fill="none" stroke-width="3"><circle cx="16" cy="16" r="12.5" stroke="${color}" opacity="${left ? 0.28 : 0.63}"/>${arc}</g>
-    <path d="${glyph[provider]}" fill="none" stroke="${text}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    <g fill="none" stroke-width="3"><circle cx="16" cy="16" r="12.5" stroke="${dark ? "#333b3b" : "#d7dada"}"/>${arc}</g>
+    <path d="${glyph[provider]}" fill="none" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }

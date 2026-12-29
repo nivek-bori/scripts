@@ -1,4 +1,4 @@
-export const providers = ["codex", "claude", "blob"] as const;
+export const providers = ["codex", "blob", "claude"] as const;
 export type Provider = (typeof providers)[number];
 
 export const providerNames = { codex: "Codex", claude: "Claude", blob: "Blob" };
