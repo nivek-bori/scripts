@@ -5,3 +5,4 @@
 - **Detail** Group windows by provider. Show local reset timestamps, last successful reads, and recovery actions.
 - **Unavailable data** Omit providers whose CLI is missing. Mark stale values for present providers and suppress percentages once their reported reset has passed.
 - **Icon** Authored 512 px PNG. Concentric rings represent quota windows.
+- **Blob letter** `blob.svg` uses a centered 1.3-unit stroke on a 24-unit viewBox. Render `blob-letter.png` at 128 px using resvg; its visible bounds are 72×94 at (28,17), giving equal opposing margins. The prior ImageMagick SVG conversion clipped the shape and lost the counters.

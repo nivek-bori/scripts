@@ -13,7 +13,7 @@ function showUsage(provider?: string) {
 
 export default function AIUsageWidget() {
   const { snapshot, now, isLoading, reload } = useUsage();
-  const icons = { codex: "openai.svg", blob: "blob.png", claude: "anthropic.svg" };
+  const icons = { codex: "openai.svg", blob: "blob-letter.png", claude: "anthropic.svg" };
 
   return (
     <Widget.Gauges
