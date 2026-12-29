@@ -1,5 +1,5 @@
 import { Action, ActionPanel, Icon, LaunchType, Widget, launchCommand, openExtensionPreferences } from "@raycast/api";
-import { countdown, percent, reset, ring, status } from "../presentation.ts";
+import { countdown, percent, reset, status, usageColor } from "../presentation.ts";
 import { useUsage } from "../store.ts";
 import { mainWindow, providerNames, providers, remaining } from "../usage.ts";
 
@@ -13,10 +13,11 @@ function showUsage(provider?: string) {
 
 export default function AIUsageWidget() {
   const { snapshot, now, isLoading, reload } = useUsage();
+  const icons = { codex: "openai.svg", blob: "blob.svg", claude: "anthropic.svg" };
 
   return (
-    <Widget.List
-      layout={Widget.List.Layout.Tiles}
+    <Widget.Gauges
+      variant={Widget.Gauges.Variant.Ring}
       isLoading={isLoading}
       actions={
         <ActionPanel>
@@ -30,19 +31,24 @@ export default function AIUsageWidget() {
       {providers.filter((provider) => snapshot[provider]?.issue !== "missing-cli").map((provider) => {
         const record = snapshot[provider];
         const window = mainWindow(record?.reading);
+        const left = window ? remaining(window, now) : undefined;
         const stale = Boolean(record?.reading && record.issue);
         const resetText = window?.resetsAt && window.resetsAt > now ? countdown(window.resetsAt, now) : window ? reset(window, now) : undefined;
         const updated = record?.fetchedAt ? new Date(record.fetchedAt).toLocaleString() : undefined;
         const tooltip = [window?.resetsAt ? `Resets at ${new Date(window.resetsAt).toLocaleString()}` : resetText,
           updated ? `Updated ${updated}` : undefined, stale ? status(record, now) : undefined].filter(Boolean).join(" · ");
         return (
-          <Widget.List.Item
+          <Widget.Gauges.Item
             key={provider}
             id={provider}
-            title={window ? percent(window, now) : record?.reading?.unlimited ? "Unlimited" : status(record, now)}
-            subtitle={[providerNames[provider], window?.label, stale ? "Stale" : undefined].filter(Boolean).join(" · ")}
-            icon={{ value: ring(provider, window ? remaining(window, now) : undefined), tooltip: tooltip || providerNames[provider] }}
-            accessories={resetText ? [{ text: resetText, icon: Icon.Clock, tooltip }] : undefined}
+            title={providerNames[provider]}
+            value={window ? percent(window, now) : record?.reading?.unlimited ? "Unlimited" : status(record, now)}
+            subtitle={[providerNames[provider], resetText, stale ? "Stale" : undefined].filter(Boolean).join(" · ")}
+            fraction={left === undefined ? undefined : left / 100}
+            color={usageColor(left)}
+            icon={{ source: icons[provider], tintColor: usageColor(left) }}
+            isStale={stale}
+            tooltip={tooltip || providerNames[provider]}
             actions={
               <ActionPanel>
                 <Action title="Show AI Usage" icon={Icon.List} onAction={() => showUsage(provider)} />
@@ -53,6 +59,6 @@ export default function AIUsageWidget() {
           />
         );
       })}
-    </Widget.List>
+    </Widget.Gauges>
   );
 }

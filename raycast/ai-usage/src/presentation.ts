@@ -36,12 +36,17 @@ export function reset(window: Window, now: number): string {
     window.resetsAt <= now ? "Reset passed" : `Resets in ${countdown(window.resetsAt, now)}`;
 }
 
-export function ring(provider: Provider, left?: number): string {
+export function usageColor(left?: number): string {
   const dark = environment.theme === "dark";
-  const color = left === undefined ? (dark ? "#a4abb5" : "#68717d")
+  return left === undefined ? (dark ? "#a4abb5" : "#68717d")
     : left <= 20 ? (dark ? "#ff6b68" : "#c52f2b")
     : left <= 40 ? (dark ? "#ffc94b" : "#a67700")
     : dark ? "#68d8a3" : "#18764d";
+}
+
+export function ring(provider: Provider, left?: number): string {
+  const dark = environment.theme === "dark";
+  const color = usageColor(left);
   const glyph = { codex: "M20 12 Q17 9 14 11 Q10 13 12 18 Q15 23 20 20",
     claude: "M20 12 Q17 9 14 11 Q10 13 12 18 Q15 23 20 20",
     blob: "M13 21 V11 H16.5 Q21 11 20 14 Q19.5 16 13 16 M16.5 16 Q21 16 20.5 19 Q20 21 17 21 Z" };
