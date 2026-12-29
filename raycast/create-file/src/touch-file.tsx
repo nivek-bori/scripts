@@ -1,31 +1,24 @@
-import { Action, ActionPanel, Form, LaunchProps, popToRoot, showToast, Toast } from "@raycast/api";
+import { Action, ActionPanel, Form, popToRoot, showToast, Toast } from "@raycast/api";
 import { useEffect, useRef, useState } from "react";
 import { resolveDirectory } from "./finder-directory";
 import { filenameError, touchFile } from "./touch-path";
-
-interface LaunchArguments {
-  filename: string;
-  directory?: string;
-}
 
 interface FormValues {
   filename: string;
   directory: string;
 }
 
-export default function TouchFile({ arguments: launchArguments }: LaunchProps<{ arguments: LaunchArguments }>) {
+export default function TouchFile() {
   const [prefill, setPrefill] = useState<Awaited<ReturnType<typeof resolveDirectory>>>();
   const [nameError, setNameError] = useState<string>();
   const [directoryError, setDirectoryError] = useState<string>();
   const isSubmitting = useRef(false);
-  const { filename, directory } = launchArguments;
-
   useEffect(() => {
-    void resolveDirectory(directory).then((result) => {
+    void resolveDirectory(undefined).then((result) => {
       setDirectoryError(result.error);
       setPrefill(result);
     });
-  }, [directory]);
+  }, []);
 
   async function handleSubmit({ filename, directory }: FormValues) {
     if (isSubmitting.current) return;
@@ -63,7 +56,6 @@ export default function TouchFile({ arguments: launchArguments }: LaunchProps<{ 
       <Form.TextField
         id="filename"
         title="Filename"
-        defaultValue={filename}
         placeholder="notes.txt"
         autoFocus
         error={nameError}

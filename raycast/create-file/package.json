@@ -13,11 +13,7 @@
       "name": "touch-file",
       "title": "Create File",
       "description": "Enter a filename and optionally override the Finder folder.",
-      "mode": "view",
-      "arguments": [
-        { "name": "filename", "type": "text", "placeholder": "filename.file_extension", "required": true },
-        { "name": "directory", "type": "text", "placeholder": "Directory", "required": false }
-      ]
+      "mode": "view"
     }
   ],
   "scripts": {
