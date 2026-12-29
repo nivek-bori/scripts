@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+const { createInterface } = require("node:readline");
+const assert = require("node:assert/strict");
+
+assert.deepEqual(process.argv.slice(2), ["app-server", "--stdio"]);
+let initialized = false;
+const send = (message) => console.log(JSON.stringify(message));
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  switch (request.method) {
+    case "initialize":
+      assert.equal(request.id, 1);
+      send({ method: "irrelevant/notification" });
+      send({ id: 5, result: { ignored: true } });
+      send({ id: 1, result: {} });
+      break;
+    case "initialized":
+      initialized = true;
+      break;
+    case "account/rateLimits/read":
+      assert.equal(initialized, true);
+      assert.equal(request.params.excludeResetCreditDetails, true);
+      send({ id: 2, result: { rateLimits: { primary: { usedPercent: 55 } } } });
+      break;
+    default:
+      process.exit(1);
+  }
+});
