@@ -4,7 +4,7 @@
 
 - Private Root Search widget, not desktop/menu bar. Codex, Claude, Blob, in that order.
 - Match the reference's percentage left, circular progress, provider name, and reset countdown; compact list.
-- All providers refresh live while idle. Kevin rejected a passive Claude status-line feed.
+- All providers refresh live while idle. A passive Claude status-line feed was explicitly rejected.
 - Assume signed-in CLIs in the target environment. This Mac has Codex and Blob, but no Claude; report live verification honestly.
 - Five-minute automatic refresh plus manual refresh. No model calls, separate daemon, or Blob automation needed.
 - No source comments, credential logs, CLI credential mutations, unrelated changes, or merging without approval.
@@ -18,7 +18,7 @@
 - https://github.com/openai/codex/tree/main/codex-rs/app-server-protocol/schema/typescript/v2
 - Spawn `codex app-server --stdio`. JSON lines: initialize with clientInfo; wait for id; notify initialized; request account/rateLimits/read with excludeResetCreditDetails:true.
 - Prefer rateLimitsByLimitId.codex, else rateLimits. primary/secondary are nullable. usedPercent is percentage; resetsAt is epoch seconds. Derive label from windowDurationMins, never primary=5h.
-- Live proof: CLI 0.180.0 returned 43% used, primary duration 10080 minutes, secondary null. No model request or credential reading.
+- Live proof: CLI 0.180.0 returned a weekly-only primary (10080 minutes) and secondary null. No model request or credential reading.
 - Clean up only owned app-server on completion/timeout. Ignore other IDs and notifications; bound buffers and timeout.
 
 ### Blob
@@ -26,7 +26,7 @@
 - `blob platform getBilling --json '{}'` verified outside session with BLOB/AGENT environment removed.
 - Daily schema: dailyUsedPercent, unlimited, configured, resetsAt milliseconds, creditsBalanceUsd separately.
 - Alternate schema: meters[{name:interactive|weekly,usedPercent,resetsAt milliseconds}].
-- Live proof: 1% used, 99% left. Missing percentages are unknown, not free quota. Never derive allowances from token/cost history.
+- Live proof: signed-in CLI returned current daily percentage and reset time. Missing percentages are unknown, not free quota. Never derive allowances from token/cost history.
 
 ### Claude
 
@@ -39,7 +39,7 @@
 - Read selected CLI .credentials.json in CLAUDE_CONFIG_DIR or ~/.claude. Parse claudeAiOauth.accessToken, expiresAt milliseconds, scopes (require user:profile when scopes provided). Only valid nonempty tokens.
 - macOS fallback: capture privately `security find-generic-password -s <service> -w`; default Claude Code-credentials. Selected service dir is CLAUDE_SECURESTORAGE_CONFIG_DIR if defined, else CLAUDE_CONFIG_DIR; empty/default means no suffix, otherwise suffix first eight SHA256 hex of NFC-normalized literal directory string. No path resolution before hashing. Never fall back from custom profile to unrelated default.
 - No agent/tool output or logs may contain credentials. Tokens stay in process memory; no token persistence or arguments. No raw child errors/stdout, HTTP bodies, or headers in UI/errors.
-- Automatic Keychain reads use JXA Security SecItemCopyMatching with LAContext.interactionNotAllowed and kSecUseAuthenticationUIFail, not security -w. This was verified with a task-created synthetic item (read matched; item deleted) and nonexistent item (-25300), without reading real credentials. Use literal CF constant values verified in Apple's SecItemConstants.c because JXA doesn't bridge those constants. Capture returned credential JSON privately. A manual action alone may use security -w for authorization recovery. Never mutate ACLs. Expired login becomes sign-in needed; CLI owns token rotation. No refresh-token exchange/writes.
+- Automatic Keychain reads use JXA Security SecItemCopyMatching with LAContext.interactionNotAllowed and kSecUseAuthenticationUIFail, not security -w. This was verified with a task-created synthetic item (read matched; item deleted) and nonexistent item (-25300), without reading real credentials. Use literal CF constant values verified in Apple's SecItemConstants.c because JXA doesn't bridge those constants. Capture returned credential JSON privately. A manual action alone may enable UI on this same helper identity for authorization recovery. Never mutate ACLs. Expired login becomes sign-in needed; CLI owns token rotation. No refresh-token exchange/writes.
 - five_hour/seven_day: utilization percentage, resets_at ISO timestamp. seven_day_oauth_apps fallback weekly; known model-specific weekly buckets may appear in detail but not general-purpose selection.
 - 401/403 clears cached reading; 429 honors Retry-After seconds/date and persists cooldown, including manual refresh. Default cooldown at least five minutes. Network/5xx retains stale last-known reading with original timestamp.
 
