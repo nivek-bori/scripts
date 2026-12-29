@@ -1,0 +1,34 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "touch-file",
+  "title": "Create File",
+  "description": "Create a file or refresh its timestamps in a Finder folder.",
+  "icon": "touch.png",
+  "author": "nivek_bori",
+  "platforms": ["macOS"],
+  "categories": ["Productivity"],
+  "private": true,
+  "commands": [
+    {
+      "name": "touch-file",
+      "title": "Create File",
+      "description": "Enter a filename and optionally override the Finder folder.",
+      "mode": "view"
+    }
+  ],
+  "scripts": {
+    "build": "ray build -e dist -o dist",
+    "install:local": "ray build -e dist",
+    "dev": "ray develop",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test test/*.test.mjs",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@raycast/api": "2.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.17",
+    "@types/react": "19.0.10",
+    "typescript": "5.9.3"
+  }
+}
