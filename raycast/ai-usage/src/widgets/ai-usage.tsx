@@ -46,7 +46,7 @@ export default function AIUsageWidget() {
             subtitle={[providerNames[provider], resetText, stale ? "Stale" : undefined].filter(Boolean).join(" · ")}
             fraction={left === undefined ? undefined : left / 100}
             color={usageColor(left)}
-            icon={{ source: icons[provider], tintColor: usageColor(left) }}
+            icon={provider === "blob" ? icons.blob : { source: icons[provider], tintColor: usageColor(left) }}
             isStale={stale}
             tooltip={tooltip || providerNames[provider]}
             actions={
