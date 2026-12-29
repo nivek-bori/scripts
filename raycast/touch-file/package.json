@@ -1,7 +1,7 @@
 {
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "touch-file",
-  "title": "Touch File",
+  "title": "Create File",
   "description": "Create a file or refresh its timestamps in a Finder folder.",
   "icon": "touch.png",
   "author": "nivek_bori",
@@ -11,7 +11,7 @@
   "commands": [
     {
       "name": "touch-file",
-      "title": "Touch File",
+      "title": "Create File",
       "description": "Enter a filename and optionally override the Finder folder.",
       "mode": "view",
       "arguments": [

@@ -56,7 +56,7 @@ export default function TouchFile({ arguments: launchArguments }: LaunchProps<{ 
     <Form
       actions={
         <ActionPanel>
-          <Action.SubmitForm title="Touch File" onSubmit={handleSubmit} />
+          <Action.SubmitForm title="Create File" onSubmit={handleSubmit} />
         </ActionPanel>
       }
     >

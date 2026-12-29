@@ -1,8 +1,8 @@
-# Raycast Touch File
+# Raycast Create File
 
 ## Requested behavior
 
-- Add a private local Raycast extension beside Move File and Copy File.
+- Add a private local Raycast extension named Create File beside Move File and Copy File.
 - First launch argument and first form field: filename, including its extension.
 - Second launch argument and second form field: optional directory.
 - A supplied directory wins. Otherwise prefill from one selected Finder folder; if no folder is selected, use the frontmost Finder window's current folder.
