@@ -1,0 +1,57 @@
+import { Action, ActionPanel, Icon, LaunchType, Widget, launchCommand, openExtensionPreferences } from "@raycast/api";
+import { countdown, percent, reset, ring, status } from "../presentation.ts";
+import { useUsage } from "../store.ts";
+import { mainWindow, providerNames, providers, remaining } from "../usage.ts";
+
+function showUsage(provider?: string) {
+  return launchCommand({
+    name: "show-ai-usage",
+    type: LaunchType.UserInitiated,
+    context: provider ? { provider } : undefined,
+  });
+}
+
+export default function AIUsageWidget() {
+  const { snapshot, now, isLoading, reload } = useUsage();
+
+  return (
+    <Widget.List
+      layout={Widget.List.Layout.Rows}
+      isLoading={isLoading}
+      actions={
+        <ActionPanel>
+          <Action title="Show AI Usage" icon={Icon.List} onAction={() => showUsage()} />
+          <Action title="Refresh Usage" icon={Icon.ArrowClockwise} onAction={reload} />
+          <Action title="Configure Extension" icon={Icon.Gear} onAction={openExtensionPreferences} />
+        </ActionPanel>
+      }
+    >
+      {providers.map((provider) => {
+        const record = snapshot[provider];
+        const window = mainWindow(record?.reading);
+        const stale = Boolean(record?.reading && record.issue);
+        const resetText = window?.resetsAt && window.resetsAt > now ? countdown(window.resetsAt, now) : window ? reset(window, now) : undefined;
+        const updated = record?.fetchedAt ? new Date(record.fetchedAt).toLocaleString() : undefined;
+        const tooltip = [window?.resetsAt ? `Resets at ${new Date(window.resetsAt).toLocaleString()}` : resetText,
+          updated ? `Updated ${updated}` : undefined, stale ? status(record, now) : undefined].filter(Boolean).join(" · ");
+        return (
+          <Widget.List.Item
+            key={provider}
+            id={provider}
+            title={window ? percent(window, now) : record?.reading?.unlimited ? "Unlimited" : status(record, now)}
+            subtitle={[providerNames[provider], window?.label, stale ? "Stale" : undefined].filter(Boolean).join(" · ")}
+            icon={{ value: ring(provider, window ? remaining(window, now) : undefined), tooltip: tooltip || providerNames[provider] }}
+            accessories={resetText ? [{ text: resetText, icon: Icon.Clock, tooltip }] : undefined}
+            actions={
+              <ActionPanel>
+                <Action title="Show AI Usage" icon={Icon.List} onAction={() => showUsage(provider)} />
+                <Action title="Refresh Usage" icon={Icon.ArrowClockwise} onAction={reload} />
+                <Action title="Configure Extension" icon={Icon.Gear} onAction={openExtensionPreferences} />
+              </ActionPanel>
+            }
+          />
+        );
+      })}
+    </Widget.List>
+  );
+}
