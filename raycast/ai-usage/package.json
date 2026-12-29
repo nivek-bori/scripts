@@ -1,7 +1,7 @@
 {
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "ai-usage",
-  "title": "AI Usage",
+  "title": "Codex, Claude & Blob Usage",
   "description": "Check remaining Codex, Claude, and Blob usage and reset times.",
   "icon": "ai-usage.png",
   "author": "nivek_bori",
@@ -23,7 +23,7 @@
   "widgets": [
     {
       "name": "ai-usage",
-      "title": "AI Usage",
+      "title": "Codex, Claude & Blob Usage",
       "description": "Remaining Codex, Claude, and Blob quota.",
       "interval": "5m"
     }

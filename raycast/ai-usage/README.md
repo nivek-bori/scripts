@@ -11,7 +11,7 @@ npm ci
 npm run install:local
 ```
 
-Open Raycast’s **Manage Widgets**, then add **AI Usage**. If Raycast cannot find a CLI, set its absolute executable path in **Configure Extension**. The default search includes `~/.local/bin`, Homebrew, `/usr/local/bin`, and Raycast's `PATH`.
+Open Raycast’s **Manage Widgets**, select **Codex, Claude & Blob Usage**, and click **Done**. The name distinguishes this extension from Raycast’s built-in AI Usage widget. If Raycast cannot find a CLI, set its absolute executable path in **Configure Extension**. The default search includes `~/.local/bin`, Homebrew, `/usr/local/bin`, and Raycast's `PATH`.
 
 ## Refresh and authentication
 
