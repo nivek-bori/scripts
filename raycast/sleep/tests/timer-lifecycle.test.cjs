@@ -54,6 +54,14 @@ mock_sudo() {
   mock_set "$argument"
 }
 mock_osascript() {
+  if [[ "$*" == '-l JavaScript' ]]; then
+    local script
+    script=$(/bin/cat)
+    [[ "$script" == *'MRMediaRemoteSendCommand(1, $())'* ]] || return 99
+    printf 'PAUSE\n' >> "$MOCK_ROOT/events"
+    [[ "$MOCK_PAUSE_FAIL" != 1 ]]
+    return
+  fi
   case "$*" in
     *'disablesleep 0'*) mock_set 0 ;;
     *'disablesleep 1'*) mock_set 1 ;;
@@ -106,7 +114,7 @@ function fixture(testContext) {
   function options(extra = {}) {
     return { env: { ...process.env, HOME: root, TMPDIR: root, MOCK_ROOT: root,
       MOCK_START_EXIT: '0', MOCK_DISPLAY_FAIL: '0', MOCK_FAIL_TARGET: 'none', MOCK_MUTATE_FAILURE: '0',
-      MOCK_PERMISSION_FAIL: '0', MOCK_WATCHER_FAIL: '0', MOCK_PUBLISH_FAIL: '0',
+      MOCK_PERMISSION_FAIL: '0', MOCK_WATCHER_FAIL: '0', MOCK_PUBLISH_FAIL: '0', MOCK_PAUSE_FAIL: '0',
       MOCK_INVOCATION: String(++invocation), ...extra }, encoding: 'utf8', timeout: 15000 };
   }
   function command(mode, args = []) {
@@ -353,4 +361,29 @@ test('competing replacements and cancellation leave only the committed owned tim
   assert.equal(fixtureState.deadline(), null);
   fixtureState.ok(fixtureState.run('0'));
   assert.deepEqual(fixtureState.jobs(), []);
+});
+
+for (const [mode, args] of [['1', []], ['1', ['0', '1']], ['display', ['0', '1']]]) {
+  test(`mode ${mode} ${JSON.stringify(args)} pauses once and Allow leaves media alone`, testContext => {
+    const fixtureState = fixture(testContext);
+    fixtureState.ok(fixtureState.run(mode, args));
+    fixtureState.ok(fixtureState.run('0'));
+    assert.equal(fixtureState.events().match(/PAUSE/g).length, 1);
+    if (mode === 'display') assert.ok(fixtureState.events().indexOf('PAUSE') < fixtureState.events().indexOf('DISPLAY'));
+  });
+}
+
+test('a failed pause is reported without cancelling the session', testContext => {
+  const fixtureState = fixture(testContext);
+  const result = fixtureState.run('display', ['0', '1'], { MOCK_PAUSE_FAIL: '1' });
+  fixtureState.ok(result);
+  assert.match(result.stdout, /Could not pause media\./);
+  assert.match(fixtureState.events(), /DISPLAY/);
+  assert.equal(fixtureState.jobs().length, 1);
+});
+
+test('a session that fails to start leaves media alone', testContext => {
+  const fixtureState = fixture(testContext);
+  assert.notEqual(fixtureState.run('display', ['0', '1'], { MOCK_START_EXIT: '1' }).status, 0);
+  assert.doesNotMatch(fixtureState.events(), /PAUSE/);
 });

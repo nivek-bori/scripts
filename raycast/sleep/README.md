@@ -39,6 +39,8 @@ Manual **Prevent Sleep** keeps the Mac awake while allowing the display to follo
 
 **Prevent Sleep** requires the installed watcher and permission to change `pmset -a disablesleep`; timed sessions require passwordless permission for both `0` and `1`. **Feign Sleep** requires a positive duration, sleeps the display, and prevents idle system sleep without requiring the watcher. Switching from Prevent Sleep to Feign Sleep restores normal system sleep policy, which may require administrator permission; Feign Sleep does not prevent lid-triggered sleep.
 
+**Prevent Sleep** and **Feign Sleep** pause the current Now Playing media once, after the session starts. They send pause only, never play or toggle, and nothing resumes playback later, including **Allow Sleep** and timer expiry. A failed pause does not cancel the session; the result message reports it. Media that does not register with macOS Now Playing is not paused.
+
 These commands share one timer: a successful replacement stops the previous timer, and **Allow Sleep** cancels either mode. A failed replacement retains the previous PID and deadline and attempts to restore the previous power setting; a failed restoration is reported explicitly. Background startup is checked before replacement, but a later process crash cannot be prevented. Timers started by older, untracked versions of Feign Sleep cannot be recovered automatically.
 
 Run the mocked lifecycle tests with `node --test raycast/sleep/tests/timer-lifecycle.test.cjs` from the repository root. The tests replace power commands and signals and use temporary session files and the system file lock; they do not change live power settings.
