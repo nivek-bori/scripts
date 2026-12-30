@@ -5,6 +5,8 @@
 
 ## Build and setup
 
+- **Signing certificate (once per Mac)** The build signs the helper with a certificate named `Auto Manage Applications Local Signing`, so the Accessibility grant survives rebuilds. Create it in Keychain Access → Certificate Assistant → Create a Certificate, with Identity Type **Self Signed Root** and Certificate Type **Code Signing**. Choose **Let me override defaults** and set a validity of 3650 days; the default is one year. The build fails without it. Replacing the certificate requires granting Accessibility again. Any process running as you that can use this certificate could sign a program that inherits the grant.
+
 From this directory, install dependencies and register the extension with Raycast:
 
 ```bash
@@ -15,7 +17,7 @@ npm run install:local
 - **Install or update locally** `npm run install:local` rebuilds the helper, builds into Raycast's installed extension directory, and explicitly requests persistent registration after the build. The build's `build-refresh` notification only updates an already registered extension. `npm run build` writes distribution artifacts to `dist/` in this project.
 - **Develop locally** Run `npm run dev`, wait for the build to succeed, then press Ctrl-C. The registration persists without a running development server. Keep this project directory at its registered path.
 - **Verify registration** The installer prints `Raycast registration requested` when macOS accepts the URL. Open **Auto Manage Applications** in Raycast to verify that the command is discoverable and launches. Its first launch installs the helper in `~/Library/Application Support/Auto Manage Applications/` and provisions a per-user LaunchAgent that starts immediately and at login. The support directory keeps its existing name so current installations and settings remain compatible. The monitor continues while the command is closed.
-- **Accessibility** Auto Minimize requests permission through macOS. Approve the installed helper in System Settings → Privacy & Security → Accessibility. A prompt does not itself imply approval; check the command's status after granting access. Replacing the helper may require granting permission again.
+- **Accessibility** Auto Minimize requests permission through macOS. Approve the installed helper in System Settings → Privacy & Security → Accessibility, named **System & App Protection Override** on macOS 27. When first moving from an unsigned build, remove any old `auto-manage-helper` entry before approving. A prompt does not itself imply approval; check the command's status after granting access. A rebuild signed with the same certificate keeps the grant.
 - The installed helper supports `--accessibility-status` and `--request-accessibility`. Each prints `true` or `false` and exits successfully; the latter may show the macOS permission prompt. Running it without arguments starts the monitor.
 
 ## Raycast controls
