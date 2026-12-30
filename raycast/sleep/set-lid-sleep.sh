@@ -103,6 +103,34 @@ verify_setting() {
   return 1
 }
 
+pause_media() {
+  /usr/bin/osascript -l JavaScript >/dev/null 2>&1 <<'JXA'
+ObjC.import('Foundation')
+if (!$.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework').load) throw new Error('MediaRemote')
+ObjC.bindFunction('MRMediaRemoteSendCommand', ['bool', ['int', 'id']])
+$.MRMediaRemoteSendCommand(1, $())
+JXA
+}
+
+lid_closed() {
+  /usr/sbin/ioreg -r -k AppleClamshellState -d 4 | /usr/bin/awk '/"AppleClamshellState" =/ { closed = $NF == "Yes" } END { exit !closed }'
+}
+
+watch_lid() {
+  local pid=$1 was_closed=0
+  trap '' HUP
+  if lid_closed; then was_closed=1; fi
+  while [[ -f "$pid_file" && "$(<"$pid_file")" == "$pid" ]] && kill -0 "$pid" 2>/dev/null; do
+    if ! lid_closed; then
+      was_closed=0
+    elif (( !was_closed )); then
+      was_closed=1
+      pause_media || true
+    fi
+    /bin/sleep 1
+  done
+}
+
 timer_running() {
   local command
   command=$(/bin/ps -ww -o command= -p "$new_pid") || return 1
@@ -195,6 +223,10 @@ if [[ "$mode" != 0 ]] && ! timer_running; then
   echo 'The keep-awake timer exited before the session could be started.'
   exit 1
 fi
+media_warning=''
+if [[ "$mode" == display ]] && ! pause_media; then
+  media_warning=' Could not pause media.'
+fi
 if [[ "$mode" == display ]] && ! /usr/bin/pmset displaysleepnow; then
   echo 'macOS could not put the display to sleep.'
   exit 1
@@ -212,4 +244,7 @@ fi
 trap - EXIT
 stop_previous_timer
 /bin/rm -f "$state_dir/phone-sleep-enabled" "$state_dir/phone-sleep-owned"
-echo "$success_message"
+if [[ "$mode" == 1 ]]; then
+  watch_lid "$new_pid" 9>&- </dev/null >/dev/null 2>&1 &
+fi
+echo "$success_message$media_warning"

@@ -54,11 +54,22 @@ mock_sudo() {
   mock_set "$argument"
 }
 mock_osascript() {
+  if [[ "$*" == '-l JavaScript' ]]; then
+    local script
+    script=$(/bin/cat)
+    [[ "$script" == *'MRMediaRemoteSendCommand(1, $())'* ]] || return 99
+    printf 'PAUSE\n' >> "$MOCK_ROOT/events"
+    [[ "$MOCK_PAUSE_FAIL" != 1 ]]
+    return
+  fi
   case "$*" in
     *'disablesleep 0'*) mock_set 0 ;;
     *'disablesleep 1'*) mock_set 1 ;;
     *) return 99 ;;
   esac
+}
+mock_ioreg() {
+  printf '  "AppleClamshellState" = %s\n' "$(/bin/cat "$MOCK_ROOT/lid")"
 }
 mock_launchctl() {
   printf 'WATCHER\n' >> "$MOCK_ROOT/events"
@@ -86,12 +97,14 @@ function fixture(testContext) {
   fs.mkdirSync(path.join(scripts, 'caffinate'));
   fs.writeFileSync(path.join(root, 'setting'), '0\n');
   fs.writeFileSync(path.join(root, 'events'), '');
+  fs.writeFileSync(path.join(root, 'lid'), 'No\n');
   fs.writeFileSync(path.join(state, 'lid-watcher'), '#!/bin/bash\nprintf "%s\\n" "$((2000000000 + $2))"\n', { mode: 0o700 });
   let source = fs.readFileSync(path.join(sleepDir, 'set-lid-sleep.sh'), 'utf8');
   for (const [command, mock] of Object.entries({
     '/usr/bin/nohup': 'mock_nohup',
     '/bin/ps': 'mock_ps',
     '/usr/bin/pmset': 'mock_pmset',
+    '/usr/sbin/ioreg': 'mock_ioreg',
     '/usr/bin/sudo': 'mock_sudo',
     '/usr/bin/osascript': 'mock_osascript',
     '/bin/launchctl': 'mock_launchctl',
@@ -106,7 +119,7 @@ function fixture(testContext) {
   function options(extra = {}) {
     return { env: { ...process.env, HOME: root, TMPDIR: root, MOCK_ROOT: root,
       MOCK_START_EXIT: '0', MOCK_DISPLAY_FAIL: '0', MOCK_FAIL_TARGET: 'none', MOCK_MUTATE_FAILURE: '0',
-      MOCK_PERMISSION_FAIL: '0', MOCK_WATCHER_FAIL: '0', MOCK_PUBLISH_FAIL: '0',
+      MOCK_PERMISSION_FAIL: '0', MOCK_WATCHER_FAIL: '0', MOCK_PUBLISH_FAIL: '0', MOCK_PAUSE_FAIL: '0',
       MOCK_INVOCATION: String(++invocation), ...extra }, encoding: 'utf8', timeout: 15000 };
   }
   function command(mode, args = []) {
@@ -353,4 +366,79 @@ test('competing replacements and cancellation leave only the committed owned tim
   assert.equal(fixtureState.deadline(), null);
   fixtureState.ok(fixtureState.run('0'));
   assert.deepEqual(fixtureState.jobs(), []);
+});
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 2500));
+const pauses = fixtureState => (fixtureState.events().match(/PAUSE/g) || []).length;
+const lid = (fixtureState, closed) => fs.writeFileSync(path.join(fixtureState.root, 'lid'), closed ? 'Yes\n' : 'No\n');
+
+for (const args of [[], ['0', '1']]) {
+  test(`Prevent ${JSON.stringify(args)} pauses only on each lid close, until Allow`, async testContext => {
+    const fixtureState = fixture(testContext);
+    fixtureState.ok(fixtureState.run('1', args));
+    await settle();
+    assert.equal(pauses(fixtureState), 0);
+    lid(fixtureState, true);
+    await settle();
+    assert.equal(pauses(fixtureState), 1);
+    lid(fixtureState, false);
+    await settle();
+    assert.equal(pauses(fixtureState), 1);
+    lid(fixtureState, true);
+    await settle();
+    assert.equal(pauses(fixtureState), 2);
+    fixtureState.ok(fixtureState.run('0'));
+    lid(fixtureState, false);
+    await settle();
+    lid(fixtureState, true);
+    await settle();
+    assert.equal(pauses(fixtureState), 2);
+  });
+}
+
+test('a lid already closed at start is not a new close', async testContext => {
+  const fixtureState = fixture(testContext);
+  lid(fixtureState, true);
+  fixtureState.ok(fixtureState.run('1'));
+  fixtureState.ok(fixtureState.run('1'));
+  await settle();
+  assert.equal(pauses(fixtureState), 0);
+  lid(fixtureState, false);
+  await settle();
+  lid(fixtureState, true);
+  await settle();
+  assert.equal(pauses(fixtureState), 1);
+});
+
+test('replacing Prevent leaves one lid watcher', async testContext => {
+  const fixtureState = fixture(testContext);
+  fixtureState.ok(fixtureState.run('1'));
+  fixtureState.ok(fixtureState.run('1'));
+  await settle();
+  lid(fixtureState, true);
+  await settle();
+  assert.equal(pauses(fixtureState), 1);
+});
+
+test('Feign pauses before the display sleeps and Allow leaves media alone', testContext => {
+  const fixtureState = fixture(testContext);
+  fixtureState.ok(fixtureState.run('display', ['0', '1']));
+  fixtureState.ok(fixtureState.run('0'));
+  assert.equal(pauses(fixtureState), 1);
+  assert.ok(fixtureState.events().indexOf('PAUSE') < fixtureState.events().indexOf('DISPLAY'));
+});
+
+test('a failed pause is reported without cancelling the session', testContext => {
+  const fixtureState = fixture(testContext);
+  const result = fixtureState.run('display', ['0', '1'], { MOCK_PAUSE_FAIL: '1' });
+  fixtureState.ok(result);
+  assert.match(result.stdout, /Could not pause media\./);
+  assert.match(fixtureState.events(), /DISPLAY/);
+  assert.equal(fixtureState.jobs().length, 1);
+});
+
+test('a session that fails to start leaves media alone', testContext => {
+  const fixtureState = fixture(testContext);
+  assert.notEqual(fixtureState.run('display', ['0', '1'], { MOCK_START_EXIT: '1' }).status, 0);
+  assert.doesNotMatch(fixtureState.events(), /PAUSE/);
 });
