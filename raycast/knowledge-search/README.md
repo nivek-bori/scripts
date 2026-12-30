@@ -3,8 +3,8 @@
 A Raycast command that finds the notes in `~/Github/obsidian/knowledge_cache` that help with what you type.
 
 1. Run **Search Knowledge Cache**, write a question, and press ⌘↩.
-2. Read the AI answer, or arrow down to a note. Notes are sorted by relevance.
-3. Press ↩ to read a note, Esc to return to the same row, or ⌘K to open it in Obsidian.
+2. Read the AI answer, or arrow down to a note to preview it on the right. Notes are sorted by relevance.
+3. Press ↩ to expand a note, Esc to return to the same row, or ⌘K to open it in Obsidian.
 
 ## Where your notes go
 

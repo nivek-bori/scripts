@@ -33,7 +33,6 @@ function Results({ query }: { query: string }) {
   const [notes, setNotes] = useState<Note[]>();
   const [answer, setAnswer] = useState<string>();
   const [failure, setFailure] = useState<string>();
-  const [selected, setSelected] = useState("answer");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,8 +60,7 @@ function Results({ query }: { query: string }) {
     <List
       isLoading={(!notes && !failure) || answering}
       filtering={false}
-      isShowingDetail={Boolean(notes?.length) && selected === "answer"}
-      onSelectionChange={(id) => setSelected(id ?? "answer")}
+      isShowingDetail={Boolean(notes?.length)}
     >
       <List.EmptyView
         title={failure ? "Search failed" : notes ? "No relevant notes" : "Searching notes…"}
@@ -82,9 +80,10 @@ function Results({ query }: { query: string }) {
                 key={note.path}
                 id={note.path}
                 title={note.title}
+                detail={<List.Item.Detail markdown={readable(note.body)} />}
                 actions={
                   <ActionPanel>
-                    <Action.Push title="Show Note" icon={Icon.Document} target={<NoteView note={note} />} />
+                    <Action.Push title="Expand Note" icon={Icon.Document} target={<NoteView note={note} />} />
                     <OpenInObsidian note={note} />
                   </ActionPanel>
                 }
