@@ -68,6 +68,9 @@ mock_osascript() {
     *) return 99 ;;
   esac
 }
+mock_ioreg() {
+  printf '  "AppleClamshellState" = %s\n' "$(/bin/cat "$MOCK_ROOT/lid")"
+}
 mock_launchctl() {
   printf 'WATCHER\n' >> "$MOCK_ROOT/events"
   [[ "$MOCK_WATCHER_FAIL" != 1 ]]
@@ -94,12 +97,14 @@ function fixture(testContext) {
   fs.mkdirSync(path.join(scripts, 'caffinate'));
   fs.writeFileSync(path.join(root, 'setting'), '0\n');
   fs.writeFileSync(path.join(root, 'events'), '');
+  fs.writeFileSync(path.join(root, 'lid'), 'No\n');
   fs.writeFileSync(path.join(state, 'lid-watcher'), '#!/bin/bash\nprintf "%s\\n" "$((2000000000 + $2))"\n', { mode: 0o700 });
   let source = fs.readFileSync(path.join(sleepDir, 'set-lid-sleep.sh'), 'utf8');
   for (const [command, mock] of Object.entries({
     '/usr/bin/nohup': 'mock_nohup',
     '/bin/ps': 'mock_ps',
     '/usr/bin/pmset': 'mock_pmset',
+    '/usr/sbin/ioreg': 'mock_ioreg',
     '/usr/bin/sudo': 'mock_sudo',
     '/usr/bin/osascript': 'mock_osascript',
     '/bin/launchctl': 'mock_launchctl',
@@ -363,15 +368,65 @@ test('competing replacements and cancellation leave only the committed owned tim
   assert.deepEqual(fixtureState.jobs(), []);
 });
 
-for (const [mode, args] of [['1', []], ['1', ['0', '1']], ['display', ['0', '1']]]) {
-  test(`mode ${mode} ${JSON.stringify(args)} pauses once and Allow leaves media alone`, testContext => {
+const settle = () => new Promise(resolve => setTimeout(resolve, 2500));
+const pauses = fixtureState => (fixtureState.events().match(/PAUSE/g) || []).length;
+const lid = (fixtureState, closed) => fs.writeFileSync(path.join(fixtureState.root, 'lid'), closed ? 'Yes\n' : 'No\n');
+
+for (const args of [[], ['0', '1']]) {
+  test(`Prevent ${JSON.stringify(args)} pauses only on each lid close, until Allow`, async testContext => {
     const fixtureState = fixture(testContext);
-    fixtureState.ok(fixtureState.run(mode, args));
+    fixtureState.ok(fixtureState.run('1', args));
+    await settle();
+    assert.equal(pauses(fixtureState), 0);
+    lid(fixtureState, true);
+    await settle();
+    assert.equal(pauses(fixtureState), 1);
+    lid(fixtureState, false);
+    await settle();
+    assert.equal(pauses(fixtureState), 1);
+    lid(fixtureState, true);
+    await settle();
+    assert.equal(pauses(fixtureState), 2);
     fixtureState.ok(fixtureState.run('0'));
-    assert.equal(fixtureState.events().match(/PAUSE/g).length, 1);
-    if (mode === 'display') assert.ok(fixtureState.events().indexOf('PAUSE') < fixtureState.events().indexOf('DISPLAY'));
+    lid(fixtureState, false);
+    await settle();
+    lid(fixtureState, true);
+    await settle();
+    assert.equal(pauses(fixtureState), 2);
   });
 }
+
+test('a lid already closed at start is not a new close', async testContext => {
+  const fixtureState = fixture(testContext);
+  lid(fixtureState, true);
+  fixtureState.ok(fixtureState.run('1'));
+  fixtureState.ok(fixtureState.run('1'));
+  await settle();
+  assert.equal(pauses(fixtureState), 0);
+  lid(fixtureState, false);
+  await settle();
+  lid(fixtureState, true);
+  await settle();
+  assert.equal(pauses(fixtureState), 1);
+});
+
+test('replacing Prevent leaves one lid watcher', async testContext => {
+  const fixtureState = fixture(testContext);
+  fixtureState.ok(fixtureState.run('1'));
+  fixtureState.ok(fixtureState.run('1'));
+  await settle();
+  lid(fixtureState, true);
+  await settle();
+  assert.equal(pauses(fixtureState), 1);
+});
+
+test('Feign pauses before the display sleeps and Allow leaves media alone', testContext => {
+  const fixtureState = fixture(testContext);
+  fixtureState.ok(fixtureState.run('display', ['0', '1']));
+  fixtureState.ok(fixtureState.run('0'));
+  assert.equal(pauses(fixtureState), 1);
+  assert.ok(fixtureState.events().indexOf('PAUSE') < fixtureState.events().indexOf('DISPLAY'));
+});
 
 test('a failed pause is reported without cancelling the session', testContext => {
   const fixtureState = fixture(testContext);
