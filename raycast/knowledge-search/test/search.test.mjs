@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -26,6 +26,9 @@ test("loads notes without .md, tag blocks, or skipped folders", async () => {
   for (const path of ["agents/A.md", "Word-Smith/B.md", "unprocessed/C.md", ".obsidian/D.md", "notes.txt"]) {
     await put(`vault/${path}`, "no");
   }
+  await put("outside/Secret.md", "no");
+  await symlink(join(root, "outside/Secret.md"), join(root, "vault/Linked.md"));
+  await symlink(join(root, "outside"), join(root, "vault/linked-folder"));
   const notes = await loadNotes(join(root, "vault"));
   assert.deepEqual(notes.map((note) => note.title).sort(), ["Nested", "Start Small"]);
   const note = notes.find((entry) => entry.title === "Start Small");

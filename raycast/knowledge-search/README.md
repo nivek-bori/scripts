@@ -13,7 +13,7 @@ Every search sends your question and notes to cloud AI. Nothing is indexed or ca
 - Ranking: `blob platform decide`, paid by Blob usage, about 1 cent a search for 364 notes.
 - Answer: the Codex CLI on your ChatGPT plan, given the top 5 notes, with its shell and web search off.
 
-It needs `~/.local/bin/blob` and `~/.local/bin/codex`, both signed in, and the notes folder added to Obsidian as a vault. The `agents`, `Word-Smith`, and `unprocessed` folders are skipped.
+It needs `~/.local/bin/blob` and `~/.local/bin/codex`, both signed in, and the notes folder added to Obsidian as a vault. The `agents`, `Word-Smith`, and `unprocessed` folders are skipped, as are symlinks.
 
 ## Develop
 
@@ -21,5 +21,7 @@ It needs `~/.local/bin/blob` and `~/.local/bin/codex`, both signed in, and the n
 npm ci
 npm test
 npm run typecheck
-npm run install:local
+npm run dev
 ```
+
+The first install needs `npm run dev`, which registers the command in Raycast; stop it with Ctrl-C once it has built. After that, `npm run install:local` updates it.
