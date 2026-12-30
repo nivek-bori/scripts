@@ -1,0 +1,39 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "knowledge-search",
+  "title": "Knowledge Search",
+  "description": "Ask a question and get the relevant notes from your knowledge cache.",
+  "icon": "icon.png",
+  "author": "nivek_bori",
+  "platforms": [
+    "macOS"
+  ],
+  "categories": [
+    "Productivity"
+  ],
+  "private": true,
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "search-knowledge-cache",
+      "title": "Search Knowledge Cache",
+      "description": "Find notes that help with a question, problem, or prompt.",
+      "mode": "view"
+    }
+  ],
+  "scripts": {
+    "build": "ray build -e dist -o dist",
+    "install:local": "ray build -e dist",
+    "dev": "ray develop",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test test/*.test.mjs",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@raycast/api": "2.18.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.13",
+    "@types/react": "19.3.0",
+    "typescript": "5.9.3"
+  }
+}
