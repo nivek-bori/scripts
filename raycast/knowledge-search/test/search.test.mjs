@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { loadNotes, rankNotes, readable, writeAnswer } from "../src/search.ts";
+import { loadNotes, previewMarkdown, rankNotes, readable, writeAnswer } from "../src/search.ts";
 
 const root = await mkdtemp(join(tmpdir(), "knowledge-search-"));
 after(() => rm(root, { recursive: true, force: true }));
@@ -33,6 +33,11 @@ test("loads notes without .md, tag blocks, or skipped folders", async () => {
   assert.deepEqual(notes.map((note) => note.title).sort(), ["Nested", "Start Small"]);
   const note = notes.find((entry) => entry.title === "Start Small");
   assert.equal(readable(note.body), "Body with a link and Plain.");
+});
+
+test("puts the literal filename stem above the note preview", () => {
+  const note = { title: "Plan [draft] *v2* #", path: "Plan [draft] *v2* #.md", body: "## Steps\nSee [[Next]]." };
+  assert.equal(previewMarkdown(note), "# Plan \\[draft\\] \\*v2\\* \\#\n\n## Steps\nSee Next.");
 });
 
 test("ranks by score across batches, drops unrelated notes, keeps 20", async () => {

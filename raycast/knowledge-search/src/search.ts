@@ -43,6 +43,11 @@ export function readable(body: string) {
   return body.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, alias) => alias ?? target);
 }
 
+export function previewMarkdown(note: Note) {
+  const title = note.title.replace(/[\r\n]+/g, " ").replace(/[\\`*_~[\]<>#&]/g, "\\$&");
+  return `# ${title}\n\n${readable(note.body)}`;
+}
+
 function run(file: string, args: string[], input: string, signal: AbortSignal, cwd = homedir()) {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(file, args, {

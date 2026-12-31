@@ -1,7 +1,7 @@
 import { Action, ActionPanel, Detail, environment, Form, Icon, List } from "@raycast/api";
 import { mkdir } from "node:fs/promises";
 import { useEffect, useState } from "react";
-import { loadNotes, rankNotes, readable, writeAnswer, type Note } from "./search.ts";
+import { loadNotes, previewMarkdown, rankNotes, readable, writeAnswer, type Note } from "./search.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -80,7 +80,7 @@ function Results({ query }: { query: string }) {
                 key={note.path}
                 id={note.path}
                 title={note.title}
-                detail={<List.Item.Detail markdown={readable(note.body)} />}
+                detail={<List.Item.Detail markdown={previewMarkdown(note)} />}
                 actions={
                   <ActionPanel>
                     <Action.Push title="Expand Note" icon={Icon.Document} target={<NoteView note={note} />} />
