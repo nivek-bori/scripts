@@ -1,8 +1,8 @@
 {
   "$schema": "https://www.raycast.com/schemas/extension.json",
-  "name": "knowledge-search",
-  "title": "Knowledge Search",
-  "description": "Ask a question and get the relevant notes from your knowledge cache.",
+  "name": "search-knowledge-graph",
+  "title": "Search Knowledge Graph",
+  "description": "Browse your Obsidian notes and find relevant notes by asking a question.",
   "icon": "icon.png",
   "author": "nivek_bori",
   "platforms": [
@@ -15,8 +15,8 @@
   "license": "MIT",
   "commands": [
     {
-      "name": "search-knowledge-cache",
-      "title": "Search Knowledge Cache",
+      "name": "search-knowledge-graph",
+      "title": "Search Knowledge Graph",
       "description": "Find notes that help with a question, problem, or prompt.",
       "mode": "view"
     }

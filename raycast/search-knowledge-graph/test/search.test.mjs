@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { loadNotes, previewMarkdown, rankNotes, readable, writeAnswer } from "../src/search.ts";
 
-const root = await mkdtemp(join(tmpdir(), "knowledge-search-"));
+const root = await mkdtemp(join(tmpdir(), "search-knowledge-graph-"));
 after(() => rm(root, { recursive: true, force: true }));
 const signal = new AbortController().signal;
 

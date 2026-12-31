@@ -1,10 +1,12 @@
-import { Action, ActionPanel, Detail, environment, Icon, List } from "@raycast/api";
+import { Action, ActionPanel, Detail, environment, Icon, List, LocalStorage } from "@raycast/api";
 import { mkdir } from "node:fs/promises";
 import { useEffect, useRef, useState } from "react";
 import { loadNotes, previewMarkdown, rankNotes, readable, writeAnswer, type Note } from "./search.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const alphabetical = (notes: Note[]) => [...notes].sort((a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path));
+const lastQueryKey = "last-submitted-query";
+let queryWrite = Promise.resolve();
 
 function OpenInObsidian({ note }: { note: Note }) {
   return (
@@ -30,17 +32,27 @@ function NoteView({ note }: { note: Note }) {
   );
 }
 
-export default function Command() {
-  const [searchText, setSearchText] = useState("");
+export default function SearchKnowledgeGraph() {
+  const [input, setInput] = useState({ text: "", isDraft: true });
   const [submitted, setSubmitted] = useState(false);
   const [library, setLibrary] = useState<{ notes: Note[]; error?: string }>();
   const [notes, setNotes] = useState<Note[]>();
   const [answer, setAnswer] = useState<string>();
   const [failure, setFailure] = useState<string>();
+  const editedSearch = useRef(false);
   const activeSearch = useRef<AbortController>(null);
+  const searchText = input.text;
 
   useEffect(() => {
     let cancelled = false;
+    queryWrite
+      .then(() => LocalStorage.getItem<string>(lastQueryKey))
+      .then((saved) => {
+        if (!cancelled && !editedSearch.current && typeof saved === "string") {
+          setInput({ text: saved, isDraft: true });
+        }
+      })
+      .catch(() => {});
     loadNotes().then(
       (loaded) => {
         if (!cancelled) setLibrary((current) => current ?? { notes: alphabetical(loaded) });
@@ -61,8 +73,9 @@ export default function Command() {
     activeSearch.current = controller;
     const { signal } = controller;
 
-    setSearchText("");
+    setInput({ text: searchText, isDraft: false });
     setSubmitted(true);
+    queryWrite = queryWrite.then(() => LocalStorage.setItem(lastQueryKey, searchText)).catch(() => {});
     setNotes(undefined);
     setAnswer(undefined);
     setFailure(undefined);
@@ -89,6 +102,7 @@ export default function Command() {
   }
 
   const query = searchText.trim();
+  const canSubmit = Boolean(query && (input.isDraft || failure));
   const ranked = notes?.length ? notes : undefined;
   const visibleNotes = ranked ?? library?.notes ?? [];
   const searching = submitted && !notes && !failure;
@@ -100,14 +114,19 @@ export default function Command() {
     <List
       searchBarPlaceholder="Ask a question…"
       searchText={searchText}
-      onSearchTextChange={setSearchText}
-      selectedItemId={query ? "search" : undefined}
+      onSearchTextChange={(text) => {
+        if (text !== searchText) {
+          editedSearch.current = true;
+          setInput({ text, isDraft: true });
+        }
+      }}
+      selectedItemId={canSubmit ? "search" : undefined}
       isLoading={!library || searching || answering}
       filtering={false}
-      isShowingDetail={!query && visibleNotes.length > 0}
+      isShowingDetail={!canSubmit && visibleNotes.length > 0}
     >
       <List.EmptyView title={emptyTitle} description={library?.error ?? failure} />
-      {query && (
+      {canSubmit && (
         <List.Item
           id="search"
           title="Search Notes"
