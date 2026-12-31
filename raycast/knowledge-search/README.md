@@ -2,14 +2,14 @@
 
 A Raycast command that finds the notes in `~/Github/obsidian/knowledge_cache` that help with what you type.
 
-1. Run **Search Knowledge Cache**, type a question in the search bar, and press ↩.
+1. Run **Search Knowledge Cache** to browse your notes alphabetically. To search, type a question in the search bar and press ↩.
 2. Read the AI answer, or arrow down to a note to preview it on the right. Notes are sorted by relevance.
 3. Press ↩ to expand a note, Esc to return to the same row, or ⌘K to open it in Obsidian.
 4. Type another question to search again, or press Esc from the results to return to Raycast search.
 
 ## Where your notes go
 
-Every search sends your question and notes to cloud AI. Nothing is indexed or cached.
+Browsing uses local files. Submitting a search sends your question and notes to cloud AI. Nothing is indexed or cached.
 
 - Ranking: `blob platform decide`, paid by Blob usage, about 1 cent a search for 364 notes.
 - Answer: the Codex CLI on your ChatGPT plan, given the top 5 notes, with its shell and web search off.

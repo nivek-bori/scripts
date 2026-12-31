@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { loadNotes, previewMarkdown, rankNotes, readable, writeAnswer, type Note } from "./search.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const alphabetical = (notes: Note[]) => [...notes].sort((a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path));
 
 function OpenInObsidian({ note }: { note: Note }) {
   return (
@@ -32,12 +33,27 @@ function NoteView({ note }: { note: Note }) {
 export default function Command() {
   const [searchText, setSearchText] = useState("");
   const [submitted, setSubmitted] = useState(false);
+  const [library, setLibrary] = useState<{ notes: Note[]; error?: string }>();
   const [notes, setNotes] = useState<Note[]>();
   const [answer, setAnswer] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const activeSearch = useRef<AbortController>(null);
 
-  useEffect(() => () => activeSearch.current?.abort(), []);
+  useEffect(() => {
+    let cancelled = false;
+    loadNotes().then(
+      (loaded) => {
+        if (!cancelled) setLibrary((current) => current ?? { notes: alphabetical(loaded) });
+      },
+      (error) => {
+        if (!cancelled) setLibrary((current) => current ?? { notes: [], error: message(error) });
+      },
+    );
+    return () => {
+      cancelled = true;
+      activeSearch.current?.abort();
+    };
+  }, []);
 
   async function search(query: string) {
     activeSearch.current?.abort();
@@ -54,6 +70,7 @@ export default function Command() {
     try {
       const allNotes = await loadNotes();
       if (signal.aborted) return;
+      setLibrary({ notes: alphabetical(allNotes) });
       const found = await rankNotes(query, allNotes, signal);
       if (signal.aborted) return;
       setNotes(found);
@@ -72,21 +89,25 @@ export default function Command() {
   }
 
   const query = searchText.trim();
+  const ranked = notes?.length ? notes : undefined;
+  const visibleNotes = ranked ?? library?.notes ?? [];
   const searching = submitted && !notes && !failure;
-  const answering = Boolean(notes?.length) && answer === undefined;
-  const emptyTitle = failure ? "Search failed" : notes ? "No relevant notes" : submitted ? "Searching notes…" : "Search your notes";
+  const answering = Boolean(ranked) && answer === undefined;
+  const emptyTitle = library?.error ? "Couldn’t load notes" : "No notes found";
+  const searchStatus = failure ? `Search failed: ${failure.split("\n", 1)[0]}` : notes?.length === 0 ? "No matches" : undefined;
 
   return (
     <List
       searchBarPlaceholder="Ask a question…"
       searchText={searchText}
       onSearchTextChange={setSearchText}
-      isLoading={searching || answering}
+      selectedItemId={query ? "search" : undefined}
+      isLoading={!library || searching || answering}
       filtering={false}
-      isShowingDetail={!query && Boolean(notes?.length)}
+      isShowingDetail={!query && visibleNotes.length > 0}
     >
-      <List.EmptyView title={emptyTitle} description={failure} />
-      {query ? (
+      <List.EmptyView title={emptyTitle} description={library?.error ?? failure} />
+      {query && (
         <List.Item
           id="search"
           title="Search Notes"
@@ -97,32 +118,33 @@ export default function Command() {
             </ActionPanel>
           }
         />
-      ) : notes?.length ? (
-        <>
-          <List.Item
-            id="answer"
-            title="AI Answer"
-            icon={Icon.Stars}
-            detail={<List.Item.Detail markdown={answer ?? "Writing an answer…"} />}
-          />
-          <List.Section title="Notes">
-            {notes.map((note) => (
-              <List.Item
-                key={note.path}
-                id={note.path}
-                title={note.title}
-                detail={<List.Item.Detail markdown={previewMarkdown(note)} />}
-                actions={
-                  <ActionPanel>
-                    <Action.Push title="Expand Note" icon={Icon.Document} target={<NoteView note={note} />} />
-                    <OpenInObsidian note={note} />
-                  </ActionPanel>
-                }
-              />
-            ))}
-          </List.Section>
-        </>
-      ) : null}
+      )}
+      {ranked && (
+        <List.Item
+          id="answer"
+          title="AI Answer"
+          icon={Icon.Stars}
+          detail={<List.Item.Detail markdown={answer ?? "Writing an answer…"} />}
+        />
+      )}
+      {visibleNotes.length > 0 && (
+        <List.Section title={ranked ? "Notes" : "All Notes"} subtitle={searchStatus}>
+          {visibleNotes.map((note) => (
+            <List.Item
+              key={note.path}
+              id={note.path}
+              title={note.title}
+              detail={<List.Item.Detail markdown={previewMarkdown(note)} />}
+              actions={
+                <ActionPanel>
+                  <Action.Push title="Expand Note" icon={Icon.Document} target={<NoteView note={note} />} />
+                  <OpenInObsidian note={note} />
+                </ActionPanel>
+              }
+            />
+          ))}
+        </List.Section>
+      )}
     </List>
   );
 }
