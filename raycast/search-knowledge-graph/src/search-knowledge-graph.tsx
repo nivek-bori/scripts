@@ -146,7 +146,7 @@ export default function SearchKnowledgeGraph() {
     >
       {ranking || answering ? (
         <List.EmptyView
-          title={answering ? "Writing AI answer…" : "Ranking notes…"}
+          title={answering ? "Writing AI summary…" : "Ranking notes…"}
           icon={answering ? Icon.Stars : Icon.MagnifyingGlass}
         />
       ) : (
@@ -156,12 +156,12 @@ export default function SearchKnowledgeGraph() {
       {canSubmit && (
         <List.Item
           id="search"
-          title="Search Notes"
-          subtitle={visibleNotes.length ? undefined : searchStatus ?? emptyTitle}
+          title="Search Now"
+          subtitle={searchStatus ?? (visibleNotes.length ? undefined : emptyTitle)}
           icon={Icon.MagnifyingGlass}
           actions={
             <ActionPanel>
-              <Action title="Search Notes" onAction={search} />
+              <Action title="Search Now" onAction={search} />
             </ActionPanel>
           }
         />
@@ -169,29 +169,25 @@ export default function SearchKnowledgeGraph() {
       {result?.answer && (
         <List.Item
           id="answer"
-          title="AI Answer"
+          title="AI Summary"
           icon={Icon.Stars}
           detail={<List.Item.Detail markdown={result.answer} />}
         />
       )}
-      {visibleNotes.length > 0 && (
-        <List.Section title={ranked ? "Notes" : query ? "Matching Notes" : "All Notes"} subtitle={searchStatus}>
-          {visibleNotes.map((note) => (
-            <List.Item
-              key={note.path}
-              id={note.path}
-              title={note.title}
-              detail={<List.Item.Detail markdown={previewMarkdown(note)} />}
-              actions={
-                <ActionPanel>
-                  <Action.Push title="Expand Note" icon={Icon.Document} target={<NoteView note={note} />} />
-                  <OpenInObsidian note={note} />
-                </ActionPanel>
-              }
-            />
-          ))}
-        </List.Section>
-      )}
+      {visibleNotes.map((note) => (
+        <List.Item
+          key={note.path}
+          id={note.path}
+          title={note.title}
+          detail={<List.Item.Detail markdown={previewMarkdown(note)} />}
+          actions={
+            <ActionPanel>
+              <Action.Push title="Expand Note" icon={Icon.Document} target={<NoteView note={note} />} />
+              <OpenInObsidian note={note} />
+            </ActionPanel>
+          }
+        />
+      ))}
     </List>
   );
 }
