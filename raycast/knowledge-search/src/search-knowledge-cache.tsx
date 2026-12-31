@@ -1,6 +1,6 @@
-import { Action, ActionPanel, Detail, environment, Form, Icon, List } from "@raycast/api";
+import { Action, ActionPanel, Detail, environment, Icon, List } from "@raycast/api";
 import { mkdir } from "node:fs/promises";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { loadNotes, previewMarkdown, rankNotes, readable, writeAnswer, type Note } from "./search.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -29,44 +29,75 @@ function NoteView({ note }: { note: Note }) {
   );
 }
 
-function Results({ query }: { query: string }) {
+export default function Command() {
+  const [searchText, setSearchText] = useState("");
+  const [submitted, setSubmitted] = useState(false);
   const [notes, setNotes] = useState<Note[]>();
   const [answer, setAnswer] = useState<string>();
   const [failure, setFailure] = useState<string>();
+  const activeSearch = useRef<AbortController>(null);
 
-  useEffect(() => {
+  useEffect(() => () => activeSearch.current?.abort(), []);
+
+  async function search(query: string) {
+    activeSearch.current?.abort();
     const controller = new AbortController();
+    activeSearch.current = controller;
     const { signal } = controller;
-    async function search() {
-      const found = await rankNotes(query, await loadNotes(), signal);
+
+    setSearchText("");
+    setSubmitted(true);
+    setNotes(undefined);
+    setAnswer(undefined);
+    setFailure(undefined);
+
+    try {
+      const allNotes = await loadNotes();
+      if (signal.aborted) return;
+      const found = await rankNotes(query, allNotes, signal);
+      if (signal.aborted) return;
       setNotes(found);
       if (!found.length) return;
       try {
         await mkdir(environment.supportPath, { recursive: true });
-        setAnswer(await writeAnswer(query, found.slice(0, 5), signal, environment.supportPath));
+        if (signal.aborted) return;
+        const generated = await writeAnswer(query, found.slice(0, 5), signal, environment.supportPath);
+        if (!signal.aborted) setAnswer(generated);
       } catch (error) {
         if (!signal.aborted) setAnswer(`Couldn't write an answer.\n\n${message(error)}`);
       }
-    }
-    search().catch((error) => {
+    } catch (error) {
       if (!signal.aborted) setFailure(message(error));
-    });
-    return () => controller.abort();
-  }, [query]);
+    }
+  }
 
+  const query = searchText.trim();
+  const searching = submitted && !notes && !failure;
   const answering = Boolean(notes?.length) && answer === undefined;
+  const emptyTitle = failure ? "Search failed" : notes ? "No relevant notes" : submitted ? "Searching notes…" : "Search your notes";
 
   return (
     <List
-      isLoading={(!notes && !failure) || answering}
+      searchBarPlaceholder="Ask a question…"
+      searchText={searchText}
+      onSearchTextChange={setSearchText}
+      isLoading={searching || answering}
       filtering={false}
-      isShowingDetail={Boolean(notes?.length)}
+      isShowingDetail={!query && Boolean(notes?.length)}
     >
-      <List.EmptyView
-        title={failure ? "Search failed" : notes ? "No relevant notes" : "Searching notes…"}
-        description={failure}
-      />
-      {notes?.length ? (
+      <List.EmptyView title={emptyTitle} description={failure} />
+      {query ? (
+        <List.Item
+          id="search"
+          title="Search Notes"
+          icon={Icon.MagnifyingGlass}
+          actions={
+            <ActionPanel>
+              <Action title="Search Notes" onAction={() => search(query)} />
+            </ActionPanel>
+          }
+        />
+      ) : notes?.length ? (
         <>
           <List.Item
             id="answer"
@@ -93,38 +124,5 @@ function Results({ query }: { query: string }) {
         </>
       ) : null}
     </List>
-  );
-}
-
-export default function Command() {
-  const [query, setQuery] = useState<string>();
-  const [error, setError] = useState<string>();
-
-  if (query) return <Results query={query} />;
-
-  return (
-    <Form
-      actions={
-        <ActionPanel>
-          <Action.SubmitForm
-            title="Search Notes"
-            icon={Icon.MagnifyingGlass}
-            onSubmit={({ query }: { query: string }) => {
-              const trimmed = query.trim();
-              if (!trimmed) return setError("Write something to search for");
-              setQuery(trimmed);
-            }}
-          />
-        </ActionPanel>
-      }
-    >
-      <Form.TextArea
-        id="query"
-        title="Question"
-        placeholder="A question, problem, or prompt"
-        error={error}
-        onChange={() => setError(undefined)}
-      />
-    </Form>
   );
 }
