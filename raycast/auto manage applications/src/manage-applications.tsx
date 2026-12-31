@@ -1,7 +1,7 @@
 import { Action, ActionPanel, Application, Color, Detail, getApplications, Icon, List, showToast, Toast, useNavigation } from "@raycast/api";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  appSettings, Config, formatSummary, intervalChoices, readConfig, ResolvedAppSettings, resolveAppSettings,
+  appSettings, Config, formatDuration, formatSummary, intervalChoices, readConfig, ResolvedAppSettings, resolveAppSettings,
   RuleName, sameAppSettings, setRuleInterval, TimedRuleName, toggleRule, writeConfig,
 } from "./config";
 import { ensureInstalled, getAccessibilityStatus, requestAccessibility } from "./service";
@@ -71,7 +71,7 @@ function IntervalList({ application, store, rule, ruleTitle, onSave }: IntervalP
     <List navigationTitle={`Change Interval: ${application.localizedName || application.name} — ${ruleTitle}`}
       searchBarPlaceholder="Choose an interval...">
       {intervalChoices(current).map((minutes) => (
-        <List.Item key={minutes} title={`${minutes} ${minutes === 1 ? "minute" : "minutes"}`}
+        <List.Item key={minutes} title={formatDuration(minutes, "long")}
           accessories={minutes === current ? [{ text: "Current" }] : []}
           actions={<ActionPanel><Action title="Set Interval" onAction={() => choose(minutes)} /></ActionPanel>} />
       ))}
@@ -92,7 +92,7 @@ function RuleList({ application, store, onToggle, onSetInterval }: RuleListProps
       {rules.map(({ name, title }) => {
         const enabled = settings[name].enabled;
         const accessories = enabled
-          ? [name === "maximize" ? { icon: { source: Icon.Checkmark, tintColor: Color.Green } } : { text: `${settings[name].minutes} min` }]
+          ? [name === "maximize" ? { icon: { source: Icon.Checkmark, tintColor: Color.Green } } : { text: formatDuration(settings[name].minutes) }]
           : [];
         return (
           <List.Item
