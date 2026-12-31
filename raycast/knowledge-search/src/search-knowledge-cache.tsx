@@ -1,4 +1,4 @@
-import { Action, ActionPanel, Detail, environment, Form, Icon, List, useNavigation } from "@raycast/api";
+import { Action, ActionPanel, Detail, environment, Form, Icon, List } from "@raycast/api";
 import { mkdir } from "node:fs/promises";
 import { useEffect, useState } from "react";
 import { loadNotes, rankNotes, readable, writeAnswer, type Note } from "./search.ts";
@@ -97,8 +97,10 @@ function Results({ query }: { query: string }) {
 }
 
 export default function Command() {
-  const { push } = useNavigation();
+  const [query, setQuery] = useState<string>();
   const [error, setError] = useState<string>();
+
+  if (query) return <Results query={query} />;
 
   return (
     <Form
@@ -108,8 +110,9 @@ export default function Command() {
             title="Search Notes"
             icon={Icon.MagnifyingGlass}
             onSubmit={({ query }: { query: string }) => {
-              if (!query.trim()) return setError("Write something to search for");
-              push(<Results query={query.trim()} />);
+              const trimmed = query.trim();
+              if (!trimmed) return setError("Write something to search for");
+              setQuery(trimmed);
             }}
           />
         </ActionPanel>
