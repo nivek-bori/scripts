@@ -9,7 +9,7 @@ let queryWrite = Promise.resolve();
 
 type Library = { notes: ReturnType<typeof prepareLocalNotes>; error?: string };
 type SemanticSearch =
-  | { status: "loading" }
+  | { status: "ranking" | "answering" }
   | { status: "complete"; notes: Note[]; answer?: string }
   | { status: "failed"; error: string };
 
@@ -41,6 +41,7 @@ export default function SearchKnowledgeGraph() {
   const [searchText, setSearchText] = useState("");
   const [library, setLibrary] = useState<Library>();
   const [semantic, setSemantic] = useState<SemanticSearch>();
+  const [selection, setSelection] = useState<string | null>(null);
   const editedSearch = useRef(false);
   const currentText = useRef("");
   const activeSearch = useRef<AbortController>(null);
@@ -73,6 +74,7 @@ export default function SearchKnowledgeGraph() {
     editedSearch.current = true;
     activeSearch.current?.abort();
     setSearchText(text);
+    setSelection(null);
     setSemantic(undefined);
   }
 
@@ -85,7 +87,8 @@ export default function SearchKnowledgeGraph() {
     activeSearch.current = controller;
     const { signal } = controller;
 
-    setSemantic({ status: "loading" });
+    setSelection(null);
+    setSemantic({ status: "ranking" });
     queryWrite = queryWrite.then(() => LocalStorage.setItem(lastQueryKey, text)).catch(() => {});
 
     try {
@@ -97,6 +100,7 @@ export default function SearchKnowledgeGraph() {
       if (signal.aborted) return;
       let answer: string | undefined;
       if (found.length) {
+        setSemantic({ status: "answering" });
         try {
           await mkdir(environment.supportPath, { recursive: true });
           if (signal.aborted) return;
@@ -117,12 +121,15 @@ export default function SearchKnowledgeGraph() {
   }
 
   const query = searchText.trim();
-  const loading = !library || semantic?.status === "loading";
+  const ranking = semantic?.status === "ranking";
+  const answering = semantic?.status === "answering";
+  const loading = !library || ranking || answering;
   const result = semantic?.status === "complete" ? semantic : undefined;
   const ranked = result?.notes.length ? result : undefined;
   const failure = semantic?.status === "failed" ? semantic.error : undefined;
   const canSubmit = Boolean(!loading && query && !ranked);
   const visibleNotes = loading ? [] : ranked?.notes ?? matchLocalNotes(library.notes, query);
+  const showingDetail = visibleNotes.length > 0 && (!canSubmit || (selection !== null && selection !== "search"));
   const emptyTitle = library?.error ? "Couldn’t load notes" : query ? "No matching notes" : "No notes found";
   const searchStatus = failure ? `Search failed: ${failure.split("\n", 1)[0]}` : result && !ranked ? "No semantic matches" : library?.error;
 
@@ -131,13 +138,21 @@ export default function SearchKnowledgeGraph() {
       searchBarPlaceholder="Ask a question…"
       searchText={searchText}
       onSearchTextChange={editSearch}
-      selectedItemId={canSubmit ? "search" : undefined}
+      onSelectionChange={setSelection}
+      selectedItemId={canSubmit ? selection ?? "search" : undefined}
       isLoading={loading}
       filtering={false}
-      isShowingDetail={visibleNotes.length > 0}
+      isShowingDetail={showingDetail}
     >
-      <List.EmptyView title={emptyTitle} description={library?.error ?? failure} />
-      {loading && <List.Item id="loading" title={library ? "Searching notes…" : "Loading notes…"} />}
+      {ranking || answering ? (
+        <List.EmptyView
+          title={answering ? "Writing AI answer…" : "Ranking notes…"}
+          icon={answering ? Icon.Stars : Icon.MagnifyingGlass}
+        />
+      ) : (
+        <List.EmptyView title={emptyTitle} description={library?.error ?? failure} />
+      )}
+      {!library && <List.Item id="loading" title="Loading notes…" />}
       {canSubmit && (
         <List.Item
           id="search"
