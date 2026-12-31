@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { loadNotes, previewMarkdown, rankNotes, readable, writeAnswer } from "../src/search.ts";
+import { loadNotes, matchLocalNotes, prepareLocalNotes, previewMarkdown, rankNotes, readable, writeAnswer } from "../src/search.ts";
 
 const root = await mkdtemp(join(tmpdir(), "search-knowledge-graph-"));
 after(() => rm(root, { recursive: true, force: true }));
@@ -38,6 +38,26 @@ test("loads notes without .md, tag blocks, or skipped folders", async () => {
 test("puts the literal filename stem above the note preview", () => {
   const note = { title: "Plan [draft] *v2* #", path: "Plan [draft] *v2* #.md", body: "## Steps\nSee [[Next]]." };
   assert.equal(previewMarkdown(note), "# Plan \\[draft\\] \\*v2\\* \\#\n\n## Steps\nSee Next.");
+});
+
+test("matches typed words across titles and bodies, ranking title matches first", () => {
+  const titleMatch = { title: "Study Habits", path: "title.md", body: "" };
+  const mixedMatch = { title: "Habit Tracker", path: "mixed.md", body: "Study schedule" };
+  const bodyMatch = { title: "A Plan", path: "body.md", body: "Study new habits" };
+  const unrelated = { title: "Draft", path: "other.md", body: "A study" };
+  const local = prepareLocalNotes([titleMatch, unrelated, bodyMatch, mixedMatch]);
+
+  assert.deepEqual(matchLocalNotes(local, " Stu   hab "), [titleMatch, mixedMatch, bodyMatch]);
+  assert.deepEqual(matchLocalNotes(local, "   "), [bodyMatch, unrelated, mixedMatch, titleMatch]);
+  assert.deepEqual(matchLocalNotes(local, "astronomy"), []);
+});
+
+test("limits live matches while keeping the full list for a blank query", () => {
+  const notes = Array.from({ length: 30 }, (_, i) => ({ title: `Entry ${i}`, path: `${i}.md`, body: "" }));
+  const local = prepareLocalNotes(notes);
+
+  assert.equal(matchLocalNotes(local, "entry").length, 20);
+  assert.equal(matchLocalNotes(local, "").length, 30);
 });
 
 test("ranks by score across batches, drops unrelated notes, keeps 20", async () => {

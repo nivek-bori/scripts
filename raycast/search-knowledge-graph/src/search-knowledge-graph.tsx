@@ -1,12 +1,17 @@
 import { Action, ActionPanel, Detail, environment, Icon, List, LocalStorage } from "@raycast/api";
 import { mkdir } from "node:fs/promises";
 import { useEffect, useRef, useState } from "react";
-import { loadNotes, previewMarkdown, rankNotes, readable, writeAnswer, type Note } from "./search.ts";
+import { loadNotes, matchLocalNotes, prepareLocalNotes, previewMarkdown, rankNotes, readable, writeAnswer, type Note } from "./search.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const alphabetical = (notes: Note[]) => [...notes].sort((a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path));
 const lastQueryKey = "last-submitted-query";
 let queryWrite = Promise.resolve();
+
+type Library = { notes: ReturnType<typeof prepareLocalNotes>; error?: string };
+type SemanticSearch =
+  | { status: "loading" }
+  | { status: "complete"; notes: Note[]; answer?: string }
+  | { status: "failed"; error: string };
 
 function OpenInObsidian({ note }: { note: Note }) {
   return (
@@ -33,121 +38,129 @@ function NoteView({ note }: { note: Note }) {
 }
 
 export default function SearchKnowledgeGraph() {
-  const [input, setInput] = useState({ text: "", isDraft: true });
-  const [submitted, setSubmitted] = useState(false);
-  const [library, setLibrary] = useState<{ notes: Note[]; error?: string }>();
-  const [notes, setNotes] = useState<Note[]>();
-  const [answer, setAnswer] = useState<string>();
-  const [failure, setFailure] = useState<string>();
+  const [searchText, setSearchText] = useState("");
+  const [library, setLibrary] = useState<Library>();
+  const [semantic, setSemantic] = useState<SemanticSearch>();
   const editedSearch = useRef(false);
+  const currentText = useRef("");
   const activeSearch = useRef<AbortController>(null);
-  const searchText = input.text;
+  const pendingRead = useRef<Promise<Note[]> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    queryWrite
-      .then(() => LocalStorage.getItem<string>(lastQueryKey))
-      .then((saved) => {
-        if (!cancelled && !editedSearch.current && typeof saved === "string") {
-          setInput({ text: saved, isDraft: true });
-        }
-      })
-      .catch(() => {});
-    loadNotes().then(
-      (loaded) => {
-        if (!cancelled) setLibrary((current) => current ?? { notes: alphabetical(loaded) });
-      },
-      (error) => {
-        if (!cancelled) setLibrary((current) => current ?? { notes: [], error: message(error) });
-      },
+    const savedQuery = queryWrite.then(() => LocalStorage.getItem<string>(lastQueryKey)).catch(() => undefined);
+    const localNotes = loadNotes().then<Library, Library>(
+      (notes) => ({ notes: prepareLocalNotes(notes) }),
+      (error) => ({ notes: [], error: message(error) }),
     );
+    Promise.all([savedQuery, localNotes]).then(([saved, loaded]) => {
+      if (cancelled) return;
+      if (!editedSearch.current && typeof saved === "string") {
+        currentText.current = saved;
+        setSearchText(saved);
+      }
+      setLibrary(loaded);
+    });
     return () => {
       cancelled = true;
       activeSearch.current?.abort();
     };
   }, []);
 
-  async function search(query: string) {
+  function editSearch(text: string) {
+    if (text === currentText.current) return;
+    currentText.current = text;
+    editedSearch.current = true;
+    activeSearch.current?.abort();
+    setSearchText(text);
+    setSemantic(undefined);
+  }
+
+  async function search() {
+    const text = currentText.current;
+    const query = text.trim();
+    if (!query) return;
     activeSearch.current?.abort();
     const controller = new AbortController();
     activeSearch.current = controller;
     const { signal } = controller;
 
-    setInput({ text: searchText, isDraft: false });
-    setSubmitted(true);
-    queryWrite = queryWrite.then(() => LocalStorage.setItem(lastQueryKey, searchText)).catch(() => {});
-    setNotes(undefined);
-    setAnswer(undefined);
-    setFailure(undefined);
+    setSemantic({ status: "loading" });
+    queryWrite = queryWrite.then(() => LocalStorage.setItem(lastQueryKey, text)).catch(() => {});
 
     try {
-      const allNotes = await loadNotes();
+      pendingRead.current ??= loadNotes().finally(() => { pendingRead.current = null; });
+      const allNotes = await pendingRead.current;
       if (signal.aborted) return;
-      setLibrary({ notes: alphabetical(allNotes) });
+      setLibrary({ notes: prepareLocalNotes(allNotes) });
       const found = await rankNotes(query, allNotes, signal);
       if (signal.aborted) return;
-      setNotes(found);
-      if (!found.length) return;
-      try {
-        await mkdir(environment.supportPath, { recursive: true });
-        if (signal.aborted) return;
-        const generated = await writeAnswer(query, found.slice(0, 5), signal, environment.supportPath);
-        if (!signal.aborted) setAnswer(generated);
-      } catch (error) {
-        if (!signal.aborted) setAnswer(`Couldn't write an answer.\n\n${message(error)}`);
+      let answer: string | undefined;
+      if (found.length) {
+        try {
+          await mkdir(environment.supportPath, { recursive: true });
+          if (signal.aborted) return;
+          answer = await writeAnswer(query, found.slice(0, 5), signal, environment.supportPath);
+        } catch (error) {
+          answer = `Couldn't write an answer.\n\n${message(error)}`;
+        }
       }
+      if (!signal.aborted) setSemantic({ status: "complete", notes: found, answer });
     } catch (error) {
-      if (!signal.aborted) setFailure(message(error));
+      if (!signal.aborted) {
+        controller.abort();
+        setSemantic({ status: "failed", error: message(error) });
+      }
+    } finally {
+      if (activeSearch.current === controller) activeSearch.current = null;
     }
   }
 
   const query = searchText.trim();
-  const canSubmit = Boolean(query && (input.isDraft || failure));
-  const ranked = notes?.length ? notes : undefined;
-  const visibleNotes = ranked ?? library?.notes ?? [];
-  const searching = submitted && !notes && !failure;
-  const answering = Boolean(ranked) && answer === undefined;
-  const emptyTitle = library?.error ? "Couldn’t load notes" : "No notes found";
-  const searchStatus = failure ? `Search failed: ${failure.split("\n", 1)[0]}` : notes?.length === 0 ? "No matches" : undefined;
+  const loading = !library || semantic?.status === "loading";
+  const result = semantic?.status === "complete" ? semantic : undefined;
+  const ranked = result?.notes.length ? result : undefined;
+  const failure = semantic?.status === "failed" ? semantic.error : undefined;
+  const canSubmit = Boolean(!loading && query && !ranked);
+  const visibleNotes = loading ? [] : ranked?.notes ?? matchLocalNotes(library.notes, query);
+  const emptyTitle = library?.error ? "Couldn’t load notes" : query ? "No matching notes" : "No notes found";
+  const searchStatus = failure ? `Search failed: ${failure.split("\n", 1)[0]}` : result && !ranked ? "No semantic matches" : library?.error;
 
   return (
     <List
       searchBarPlaceholder="Ask a question…"
       searchText={searchText}
-      onSearchTextChange={(text) => {
-        if (text !== searchText) {
-          editedSearch.current = true;
-          setInput({ text, isDraft: true });
-        }
-      }}
+      onSearchTextChange={editSearch}
       selectedItemId={canSubmit ? "search" : undefined}
-      isLoading={!library || searching || answering}
+      isLoading={loading}
       filtering={false}
-      isShowingDetail={!canSubmit && visibleNotes.length > 0}
+      isShowingDetail={visibleNotes.length > 0}
     >
       <List.EmptyView title={emptyTitle} description={library?.error ?? failure} />
+      {loading && <List.Item id="loading" title={library ? "Searching notes…" : "Loading notes…"} />}
       {canSubmit && (
         <List.Item
           id="search"
           title="Search Notes"
+          subtitle={visibleNotes.length ? undefined : searchStatus ?? emptyTitle}
           icon={Icon.MagnifyingGlass}
           actions={
             <ActionPanel>
-              <Action title="Search Notes" onAction={() => search(query)} />
+              <Action title="Search Notes" onAction={search} />
             </ActionPanel>
           }
         />
       )}
-      {ranked && (
+      {result?.answer && (
         <List.Item
           id="answer"
           title="AI Answer"
           icon={Icon.Stars}
-          detail={<List.Item.Detail markdown={answer ?? "Writing an answer…"} />}
+          detail={<List.Item.Detail markdown={result.answer} />}
         />
       )}
       {visibleNotes.length > 0 && (
-        <List.Section title={ranked ? "Notes" : "All Notes"} subtitle={searchStatus}>
+        <List.Section title={ranked ? "Notes" : query ? "Matching Notes" : "All Notes"} subtitle={searchStatus}>
           {visibleNotes.map((note) => (
             <List.Item
               key={note.path}

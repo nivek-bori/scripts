@@ -39,6 +39,31 @@ export async function loadNotes(root = vault): Promise<Note[]> {
   );
 }
 
+export function prepareLocalNotes(notes: Note[]) {
+  return [...notes]
+    .sort((a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path))
+    .map((note) => ({ note, title: note.title.toLowerCase(), body: note.body.toLowerCase() }));
+}
+
+export function matchLocalNotes(notes: ReturnType<typeof prepareLocalNotes>, query: string) {
+  const text = query.trim().toLowerCase();
+  if (!text) return notes.map(({ note }) => note);
+  const terms = text.split(/\s+/);
+  return notes
+    .flatMap(({ note, title, body }) => {
+      let score = 0;
+      for (const term of terms) {
+        if (title.includes(term)) score += 3;
+        else if (body.includes(term)) score += 1;
+        else return [];
+      }
+      return [{ note, score }];
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, shown)
+    .map(({ note }) => note);
+}
+
 export function readable(body: string) {
   return body.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, alias) => alias ?? target);
 }
