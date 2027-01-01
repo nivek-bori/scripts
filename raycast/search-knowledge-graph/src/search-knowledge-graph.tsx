@@ -4,8 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { loadNotes, matchLocalNotes, prepareLocalNotes, previewMarkdown, rankNotes, readable, writeAnswer, type Note } from "./search.ts";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const lastQueryKey = "last-submitted-query";
-let queryWrite = Promise.resolve();
 
 type Library = { notes: ReturnType<typeof prepareLocalNotes>; error?: string };
 type SemanticSearch =
@@ -42,25 +40,18 @@ export default function SearchKnowledgeGraph() {
   const [library, setLibrary] = useState<Library>();
   const [semantic, setSemantic] = useState<SemanticSearch>();
   const [selection, setSelection] = useState<string | null>(null);
-  const editedSearch = useRef(false);
   const currentText = useRef("");
   const activeSearch = useRef<AbortController>(null);
   const pendingRead = useRef<Promise<Note[]> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    const savedQuery = queryWrite.then(() => LocalStorage.getItem<string>(lastQueryKey)).catch(() => undefined);
-    const localNotes = loadNotes().then<Library, Library>(
+    void LocalStorage.removeItem("last-submitted-query").catch(() => {});
+    loadNotes().then<Library, Library>(
       (notes) => ({ notes: prepareLocalNotes(notes) }),
       (error) => ({ notes: [], error: message(error) }),
-    );
-    Promise.all([savedQuery, localNotes]).then(([saved, loaded]) => {
-      if (cancelled) return;
-      if (!editedSearch.current && typeof saved === "string") {
-        currentText.current = saved;
-        setSearchText(saved);
-      }
-      setLibrary(loaded);
+    ).then((loaded) => {
+      if (!cancelled) setLibrary(loaded);
     });
     return () => {
       cancelled = true;
@@ -71,7 +62,6 @@ export default function SearchKnowledgeGraph() {
   function editSearch(text: string) {
     if (text === currentText.current) return;
     currentText.current = text;
-    editedSearch.current = true;
     activeSearch.current?.abort();
     setSearchText(text);
     setSelection(null);
@@ -79,8 +69,7 @@ export default function SearchKnowledgeGraph() {
   }
 
   async function search() {
-    const text = currentText.current;
-    const query = text.trim();
+    const query = currentText.current.trim();
     if (!query) return;
     activeSearch.current?.abort();
     const controller = new AbortController();
@@ -89,7 +78,6 @@ export default function SearchKnowledgeGraph() {
 
     setSelection(null);
     setSemantic({ status: "ranking" });
-    queryWrite = queryWrite.then(() => LocalStorage.setItem(lastQueryKey, text)).catch(() => {});
 
     try {
       pendingRead.current ??= loadNotes().finally(() => { pendingRead.current = null; });
