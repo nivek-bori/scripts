@@ -40,7 +40,9 @@ export default function SearchKnowledgeGraph() {
   const [library, setLibrary] = useState<Library>();
   const [semantic, setSemantic] = useState<SemanticSearch>();
   const [selection, setSelection] = useState<string | null>(null);
+  const [typing, setTyping] = useState(false);
   const currentText = useRef("");
+  const typingTimer = useRef<ReturnType<typeof setTimeout>>(null);
   const activeSearch = useRef<AbortController>(null);
   const pendingRead = useRef<Promise<Note[]> | null>(null);
 
@@ -55,6 +57,7 @@ export default function SearchKnowledgeGraph() {
     });
     return () => {
       cancelled = true;
+      if (typingTimer.current !== null) clearTimeout(typingTimer.current);
       activeSearch.current?.abort();
     };
   }, []);
@@ -63,6 +66,12 @@ export default function SearchKnowledgeGraph() {
     if (text === currentText.current) return;
     currentText.current = text;
     activeSearch.current?.abort();
+    if (typingTimer.current !== null) clearTimeout(typingTimer.current);
+    setTyping(true);
+    typingTimer.current = setTimeout(() => {
+      typingTimer.current = null;
+      setTyping(false);
+    }, 250);
     setSearchText(text);
     setSelection(null);
     setSemantic(undefined);
@@ -70,7 +79,7 @@ export default function SearchKnowledgeGraph() {
 
   async function search() {
     const query = currentText.current.trim();
-    if (!query) return;
+    if (!query || typingTimer.current !== null) return;
     activeSearch.current?.abort();
     const controller = new AbortController();
     activeSearch.current = controller;
@@ -113,13 +122,16 @@ export default function SearchKnowledgeGraph() {
   const answering = semantic?.status === "answering";
   const loading = !library || ranking || answering;
   const result = semantic?.status === "complete" ? semantic : undefined;
-  const ranked = result?.notes.length ? result : undefined;
   const failure = semantic?.status === "failed" ? semantic.error : undefined;
-  const canSubmit = Boolean(!loading && query && !ranked);
-  const visibleNotes = loading ? [] : ranked?.notes ?? matchLocalNotes(library.notes, query);
-  const showingDetail = visibleNotes.length > 0 && (!canSubmit || (selection !== null && selection !== "search"));
-  const emptyTitle = library?.error ? "Couldn’t load notes" : query ? "No matching notes" : "No notes found";
-  const searchStatus = failure ? `Search failed: ${failure.split("\n", 1)[0]}` : result && !ranked ? "No semantic matches" : library?.error;
+  const noSemanticMatches = result?.notes.length === 0;
+  const visibleNotes = loading || typing || failure ? [] : result?.notes ?? matchLocalNotes(library.notes, query);
+  const searchAction = !loading && !typing && query && !result?.notes.length ? (
+    <Action title="Search with AI" icon={Icon.Stars} shortcut={{ modifiers: ["cmd", "shift"], key: "return" }} onAction={search} />
+  ) : null;
+  const emptyTitle = failure ? "Search failed"
+    : noSemanticMatches ? "No semantic matches"
+    : library?.error ? "Couldn’t load notes"
+    : query ? "No matching notes" : "No notes found";
 
   return (
     <List
@@ -127,10 +139,10 @@ export default function SearchKnowledgeGraph() {
       searchText={searchText}
       onSearchTextChange={editSearch}
       onSelectionChange={setSelection}
-      selectedItemId={canSubmit ? selection ?? "search" : undefined}
-      isLoading={loading}
+      selectedItemId={selection ?? undefined}
+      isLoading={loading && !typing}
       filtering={false}
-      isShowingDetail={showingDetail}
+      isShowingDetail={visibleNotes.length > 0}
     >
       {ranking || answering ? (
         <List.EmptyView
@@ -138,22 +150,18 @@ export default function SearchKnowledgeGraph() {
           icon={answering ? Icon.Stars : Icon.MagnifyingGlass}
         />
       ) : (
-        <List.EmptyView title={emptyTitle} description={library?.error ?? failure} />
-      )}
-      {!library && <List.Item id="loading" title="Loading notes…" />}
-      {canSubmit && (
-        <List.Item
-          id="search"
-          title="Search Now"
-          subtitle={searchStatus ?? (visibleNotes.length ? undefined : emptyTitle)}
-          icon={Icon.MagnifyingGlass}
-          actions={
+        <List.EmptyView
+          title={typing ? "" : emptyTitle}
+          description={typing ? undefined : failure ?? library?.error}
+          actions={searchAction && (
             <ActionPanel>
-              <Action title="Search Now" onAction={search} />
+              {searchAction}
+              {(failure || noSemanticMatches) && <Action title="Show Local Matches" onAction={() => setSemantic(undefined)} />}
             </ActionPanel>
-          }
+          )}
         />
       )}
+      {!library && !typing && <List.Item id="loading" title="Loading notes…" />}
       {result?.answer && (
         <List.Item
           id="answer"
@@ -172,6 +180,7 @@ export default function SearchKnowledgeGraph() {
             <ActionPanel>
               <Action.Push title="Expand Note" icon={Icon.Document} target={<NoteView note={note} />} />
               <OpenInObsidian note={note} />
+              {searchAction}
             </ActionPanel>
           }
         />
