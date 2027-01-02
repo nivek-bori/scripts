@@ -1,8 +1,18 @@
 # AI Usage for Raycast
 
-A private macOS Root Search widget for Codex, Blob, and Claude. Each provider uses Raycast's native ring gauge, with the remaining allowance and reset countdown beside it. At quarter width, Raycast shows one gauge per page; press ⌘⇧↑ or ⌘⇧↓ to page through providers. Larger widget widths show more gauges per page. **Show AI Usage** lists the other windows, reset times, and when each provider was last read.
+A private macOS Root Search widget for Codex, Blob, and Claude. It uses Raycast's native ring gauges, in this order: Daily Codex, Blob's daily window, the Codex weekly window, and Claude. At quarter width, Raycast shows one gauge per page; press ⌘⇧↑ or ⌘⇧↓ to page through them. Larger widget widths show more gauges per page. **Show AI Usage** lists the other windows, reset times, and when each provider was last read.
 
-Providers without an installed CLI are omitted from the widget. The detail command still lists them so you can diagnose setup.
+A provider's rings are hidden when its CLI is missing, or when it is signed out or lacks Keychain access. The detail command still lists it so you can diagnose setup.
+
+## Daily allowance
+
+- **Allowance** (budget − weekly % used at local midnight) ÷ max(1, days from that midnight to the weekly reset, fractions included). **Weekly Budget (%)** sets the budget, 75 by default.
+- **Ring** The share of today's allowance left. Past it, the ring shows how far over; with no budget left, **Budget spent**. The subtitle is the allowance as a percentage of the weekly limit.
+- **Start of day** Usage at midnight is interpolated in time between the last stored reading before it and the first one after it, so a gap is split evenly. With no stored reading from before midnight, such as on a first run, the ring reads **No baseline yet**. A window that starts today begins at 0%.
+- **Estimates** A `~` marks a midnight value that was not measured: the readings around midnight differ, however close together, or the newest reading is from before midnight. Equal readings on both sides count as measured.
+- **Limits of the estimate** Use during a gap can land on the wrong side of midnight. Earlier readings are capped at the current one, so after an early reset with the same reset date, use counts from the reset, without a \`~\`. Midnight follows the Mac's current time zone.
+
+**Percentages** switches every ring and the detail list between **% left** (default) and **% used**. Colors always track how close a limit is to running out.
 
 ## Setup
 

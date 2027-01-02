@@ -1,6 +1,6 @@
 import { Action, ActionPanel, Icon, List, openExtensionPreferences } from "@raycast/api";
 import { percent, reset, ring, status } from "./presentation.ts";
-import { useUsage } from "./store.ts";
+import { display, useUsage } from "./store.ts";
 import { providerNames, providers, remaining } from "./usage.ts";
 import type { Provider } from "./usage.ts";
 
@@ -37,7 +37,7 @@ export default function ShowAIUsage({ launchContext }: { launchContext?: { provi
               id={`${provider}-status`}
               title={record?.issue ? status(record, now) : record?.reading?.unlimited ? "Unlimited" :
                 record?.reading?.windows.length ? "Usage available" : status(record, now)}
-              icon={ring(provider)}
+              icon={ring(provider, display)}
               accessories={updated ? [{ text: `${record?.issue ? "Stale · " : ""}Updated ${updated}` }] : undefined}
               actions={actions(provider)}
             />
@@ -45,9 +45,9 @@ export default function ShowAIUsage({ launchContext }: { launchContext?: { provi
               <List.Item
                 key={window.id}
                 id={`${provider}-${window.id}`}
-                title={percent(window, now)}
+                title={percent(window, now, display)}
                 subtitle={window.label}
-                icon={ring(provider, remaining(window, now))}
+                icon={ring(provider, display, remaining(window, now))}
                 accessories={[{ text: reset(window, now) },
                   ...(window.resetsAt ? [{ text: new Date(window.resetsAt).toLocaleString() }] : [])]}
                 actions={actions(provider)}

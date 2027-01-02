@@ -3,6 +3,9 @@ export type Provider = (typeof providers)[number];
 
 export const providerNames = { codex: "Codex", claude: "Claude", blob: "Blob" };
 export const refreshInterval = 5 * 60_000;
+export const defaultBudget = 75;
+const day = 24 * 60 * 60_000;
+const sameWeekTolerance = 60 * 60_000;
 
 export type Window = {
   id: string;
@@ -15,7 +18,10 @@ export type Window = {
 export type Reading = { windows: Window[]; unlimited?: true };
 const issues = ["missing-cli", "sign-in", "keychain", "cooldown", "unavailable", "timeout"] as const;
 export type Issue = (typeof issues)[number];
+export type Sample = { at: number; usedPercent: number; resetsAt: number };
+export type Display = "left" | "used";
 export type Record = {
+  history?: Sample[];
   reading?: Reading;
   fetchedAt?: number;
   attemptedAt?: number;
@@ -80,8 +86,15 @@ export function restoreSnapshot(value: unknown): Snapshot {
         reading = { windows, unlimited: cached.unlimited === true ? true : undefined };
       }
     }
+    const history = Array.isArray(raw.history) ? raw.history.map(object).flatMap((entry) => {
+      const at = timestamp(entry.at);
+      const usedPercent = number(entry.usedPercent);
+      const resetsAt = timestamp(entry.resetsAt);
+      return at && usedPercent !== undefined && resetsAt ? [{ at, usedPercent, resetsAt }] : [];
+    }) : [];
     if (reading || issue) {
-      snapshot[provider] = { reading, issue, attemptedAt, fetchedAt: reading ? fetchedAt : undefined, cooldownUntil };
+      snapshot[provider] = { reading, issue, attemptedAt, fetchedAt: reading ? fetchedAt : undefined, cooldownUntil,
+        history: history.length ? history : undefined };
     }
   }
   return snapshot;
@@ -160,7 +173,90 @@ export function remaining(window: Window, now: number): number | undefined {
 
 export function percentLabel(remaining: number): string {
   if (remaining > 0 && remaining < 1) return "<1%";
-  return `${Math.floor(remaining)}%`;
+  return `${Math.floor(remaining + 1e-9)}%`;
+}
+
+export function shareLabel(left: number, display: Display): string {
+  if (display === "left") return `${percentLabel(left)} left`;
+  const used = 100 - left;
+  return used > 99 && used < 100 ? ">99% used" : `${Math.ceil(used - 1e-9)}% used`;
+}
+
+export function fill(left: number, display: Display): number {
+  return Math.min(1, Math.max(0, (display === "left" ? left : 100 - left) / 100));
+}
+
+export function weeklyWindow(reading?: Reading): Window | undefined {
+  return reading?.windows.find((window) => window.label === "7d");
+}
+
+function earlierThisWeek(history: Sample[], current: Sample): Sample[] {
+  return history
+    .filter((sample) => sample.at < current.at && Math.abs(sample.resetsAt - current.resetsAt) < sameWeekTolerance)
+    .map((sample) => ({ ...sample, usedPercent: Math.min(sample.usedPercent, current.usedPercent) }));
+}
+
+export function track(history: Sample[] = [], reading: Reading, at: number): Sample[] {
+  const week = weeklyWindow(reading);
+  if (week?.resetsAt === undefined) return history;
+  const current = { at, usedPercent: week.usedPercent, resetsAt: week.resetsAt };
+  const kept = earlierThisWeek(history, current);
+  if (kept.length > 1 && kept.slice(-2).every((sample) => sample.usedPercent === current.usedPercent)) kept.pop();
+  return [...kept, current];
+}
+
+export type Daily = { allowance: number; usedToday: number; left: number; estimated: boolean };
+
+export function dailyAllowance(record: Record | undefined, now: number, budget = defaultBudget): Daily | "no-baseline" | undefined {
+  const week = weeklyWindow(record?.reading);
+  if (week?.resetsAt === undefined || week.resetsAt <= now || record?.fetchedAt === undefined) return undefined;
+  const current = { at: record.fetchedAt, usedPercent: week.usedPercent, resetsAt: week.resetsAt };
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const weekStart = week.resetsAt - 7 * day;
+  let start = 0;
+  let estimated = false;
+  if (midnight > weekStart) {
+    const points = [...earlierThisWeek(record.history ?? [], current), current];
+    const next = points.findIndex((point) => point.at > midnight);
+    const before = points[(next === -1 ? points.length : next) - 1];
+    if (!before) return "no-baseline";
+    const after = points[next];
+    start = !after ? before.usedPercent : before.usedPercent +
+      (after.usedPercent - before.usedPercent) * (midnight - before.at) / (after.at - before.at);
+    estimated = before.at !== midnight && before.usedPercent !== after?.usedPercent;
+  }
+  const clockShift = (new Date(week.resetsAt).getTimezoneOffset() - new Date(midnight).getTimezoneOffset()) * 60_000;
+  const allowance = (budget - start) / Math.max(1, (week.resetsAt - midnight - clockShift) / day);
+  const usedToday = week.usedPercent - start;
+  const left = allowance > 0 ? (allowance - usedToday) / allowance * 100 : 0;
+  return { allowance, usedToday, left, estimated };
+}
+
+export function dailyValue({ allowance, usedToday, left, estimated }: Daily, display: Display): string {
+  const value = allowance <= 0 ? "Budget spent"
+    : usedToday > allowance ? `${Math.max(1, Math.ceil(-left - 1e-9))}% over`
+    : shareLabel(left, display);
+  return estimated ? `~${value}` : value;
+}
+
+export function parseBudget(value: string | undefined): number {
+  const budget = Number(value?.trim().replace(/%$/, ""));
+  return budget > 0 && budget <= 100 ? budget : defaultBudget;
+}
+
+export const rings = [
+  { id: "codex-daily", provider: "codex" },
+  { id: "blob", provider: "blob" },
+  { id: "codex", provider: "codex" },
+  { id: "claude", provider: "claude" },
+] as const;
+
+export function visibleRings(snapshot: Snapshot) {
+  return rings.filter(({ provider }) => {
+    const record = snapshot[provider];
+    if (record?.issue === "missing-cli") return false;
+    return Boolean(record?.reading) || (record?.issue !== "sign-in" && record?.issue !== "keychain");
+  });
 }
 
 export function retryAfter(header: string | null, now: number): number {
@@ -184,7 +280,7 @@ export async function refresh(
   const entries = await Promise.all(providers.map(async (provider) => {
     const old = previous[provider];
     if (old?.cooldownUntil && old.cooldownUntil > now()) return [provider, old] as const;
-    if (!manual && old?.attemptedAt !== undefined && now() - old.attemptedAt < refreshInterval) return [provider, old] as const;
+    if (!manual && old?.attemptedAt !== undefined && Math.abs(now() - old.attemptedAt) < refreshInterval) return [provider, old] as const;
     let next: Record;
     try {
       next = { reading: await read(provider), fetchedAt: now() };
@@ -197,6 +293,9 @@ export async function refresh(
       }
     }
     next.attemptedAt = now();
+    if (provider === "codex") {
+      next.history = next.reading && !next.issue ? track(old?.history, next.reading, next.attemptedAt) : old?.history;
+    }
     return [provider, next] as const;
   }));
   return Object.fromEntries(entries);

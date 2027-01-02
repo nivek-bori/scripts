@@ -4,10 +4,13 @@ import { join } from "node:path";
 import { useEffect, useRef, useState } from "react";
 import { readProvider } from "./providers.ts";
 import type { Paths } from "./providers.ts";
-import { providers, refresh, refreshInterval, restoreSnapshot } from "./usage.ts";
-import type { Snapshot } from "./usage.ts";
+import { parseBudget, providers, refresh, refreshInterval, restoreSnapshot } from "./usage.ts";
+import type { Display, Snapshot } from "./usage.ts";
 
-const paths = getPreferenceValues<Paths>();
+const preferences = getPreferenceValues<Paths & { weeklyBudget?: string; percentDisplay?: Display }>();
+const paths: Paths = preferences;
+export const budget = parseBudget(preferences.weeklyBudget);
+export const display: Display = preferences.percentDisplay === "used" ? "used" : "left";
 const profile = [
   paths.codexPath, paths.claudePath, paths.blobPath,
   process.env.PATH, process.env.CODEX_HOME, process.env.CLAUDE_CONFIG_DIR,

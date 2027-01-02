@@ -30,6 +30,32 @@
   ],
   "preferences": [
     {
+      "name": "weeklyBudget",
+      "title": "Weekly Budget (%)",
+      "description": "Share of the Codex weekly limit to spread across the week.",
+      "type": "textfield",
+      "default": "75",
+      "required": false
+    },
+    {
+      "name": "percentDisplay",
+      "title": "Percentages",
+      "description": "Show every ring and list percentage as left or used.",
+      "type": "dropdown",
+      "default": "left",
+      "required": false,
+      "data": [
+        {
+          "title": "% left",
+          "value": "left"
+        },
+        {
+          "title": "% used",
+          "value": "used"
+        }
+      ]
+    },
+    {
       "name": "codexPath",
       "title": "Codex Executable",
       "description": "Optional absolute path to the Codex CLI.",
