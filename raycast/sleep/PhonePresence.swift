@@ -120,6 +120,7 @@ final class PhonePresence: @unchecked Sendable {
         var inquiryTimeout: DispatchTimeInterval = .seconds(6)
     }
 
+    private let onChange: () -> Void
     private let hardware: Hardware
     private let bluetoothAddress: String
     private let lock = NSLock()
@@ -135,7 +136,7 @@ final class PhonePresence: @unchecked Sendable {
     private var bluetoothObserver: AnyObject?
     private var pendingInquiry: PendingInquiry?
 
-    convenience init(hostname: String, bluetoothAddress: String) {
+    convenience init(hostname: String, bluetoothAddress: String, onChange: @escaping () -> Void = {}) {
         self.init(bluetoothAddress: bluetoothAddress, hardware: Hardware(
             observeBluetooth: { update in
                 guard Bundle.main.object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") is String else {
@@ -150,10 +151,11 @@ final class PhonePresence: @unchecked Sendable {
             },
             makeBluetoothInquiry: { ClassicBluetoothInquiry(report: $0) },
             probeWiFi: { probeWiFi(hostname: hostname) }
-        ))
+        ), onChange: onChange)
     }
 
-    init(bluetoothAddress: String, hardware: Hardware) {
+    init(bluetoothAddress: String, hardware: Hardware, onChange: @escaping () -> Void = {}) {
+        self.onChange = onChange
         self.bluetoothAddress = Self.normalizedAddress(bluetoothAddress)
         self.hardware = hardware
     }
@@ -194,17 +196,29 @@ final class PhonePresence: @unchecked Sendable {
         }
     }
 
+    private func isRunning(generation currentGeneration: Int) -> Bool {
+        lock.withLock { generation == currentGeneration && !timers.isEmpty }
+    }
+
+    private func notifyChange(generation currentGeneration: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isRunning(generation: currentGeneration) else { return }
+            self.onChange()
+        }
+    }
+
     private func updateBluetoothState(_ state: CBManagerState, generation currentGeneration: Int) {
-        let canceled = lock.withLock { () -> PendingInquiry? in
-            guard generation == currentGeneration, bluetoothState != state else { return nil }
+        let (changed, canceled) = lock.withLock { () -> (Bool, PendingInquiry?) in
+            guard generation == currentGeneration, bluetoothState != state else { return (false, nil) }
             bluetoothState = state
             let canceled = invalidateBluetooth()
             if state == .poweredOn {
                 timers[.bluetooth]?.schedule(deadline: .now(), repeating: .seconds(10), leeway: .milliseconds(500))
             }
-            return canceled
+            return (true, canceled)
         }
         cancelInquiry(canceled)
+        if changed { notifyChange(generation: currentGeneration) }
     }
 
     private func invalidateBluetooth() -> PendingInquiry? {
@@ -301,13 +315,16 @@ final class PhonePresence: @unchecked Sendable {
     }
 
     private func probe(_ sensor: Sensor, generation currentGeneration: Int) {
+        guard isRunning(generation: currentGeneration) else { return }
         let started = hardware.now()
         if sensor == .wifi {
             let result = hardware.probeWiFi()
-            lock.withLock {
-                guard generation == currentGeneration else { return }
+            let accepted = lock.withLock {
+                guard generation == currentGeneration else { return false }
                 observations[.wifi] = Observation(status: result.0, detail: result.1, at: started)
+                return true
             }
+            if accepted { notifyChange(generation: currentGeneration) }
             return
         }
 
@@ -369,6 +386,7 @@ final class PhonePresence: @unchecked Sendable {
     }
 
     private func finishInquiry(_ sender: BluetoothInquiry, result: ProbeResult, stop: Bool) {
+        guard lock.withLock({ pendingInquiry?.inquiry === sender }) else { return }
         let hardwareIssue = bluetoothHardwareIssue()
         let observedAt = hardware.now()
         let finished = lock.withLock { () -> PendingInquiry? in
@@ -382,11 +400,13 @@ final class PhonePresence: @unchecked Sendable {
             observations[.bluetooth] = Observation(status: outcome.0, detail: outcome.1, at: observedAt)
             return pending
         }
-        if stop {
+        guard let finished else { return }
+        if stop || hardwareIssue != nil {
             cancelInquiry(finished)
         } else {
-            finished?.watchdog.cancel()
+            finished.watchdog.cancel()
         }
+        notifyChange(generation: finished.generation)
     }
 }
 

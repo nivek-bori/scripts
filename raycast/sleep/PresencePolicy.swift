@@ -107,8 +107,8 @@ final class PresencePolicy {
 struct PresenceFiles {
     private let directory: URL
     var status: URL { directory.appendingPathComponent("phone-sleep-status.json") }
-    private var enableFile: URL { directory.appendingPathComponent("phone-sleep-enabled") }
-    private var ownershipFile: URL { directory.appendingPathComponent("phone-sleep-owned") }
+    var enableFile: URL { directory.appendingPathComponent("phone-sleep-enabled") }
+    var ownershipFile: URL { directory.appendingPathComponent("phone-sleep-owned") }
     var enabled: Bool { FileManager.default.fileExists(atPath: enableFile.path) }
     var ownsOverride: Bool { FileManager.default.fileExists(atPath: ownershipFile.path) }
 

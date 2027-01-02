@@ -42,7 +42,7 @@ private final class FakeHardware {
     private(set) var observers: [(CBManagerState) -> Void] = []
     private(set) var inquiries: [FakeInquiry] = []
 
-    func monitor(timeout: DispatchTimeInterval = .seconds(6)) -> PhonePresence {
+    func monitor(timeout: DispatchTimeInterval = .seconds(6), onChange: @escaping () -> Void = {}) -> PhonePresence {
         PhonePresence(bluetoothAddress: targetAddress, hardware: .init(
             observeBluetooth: { self.observers.append($0); return NSObject() },
             bluetoothAuthorization: { self.authorization },
@@ -59,7 +59,7 @@ private final class FakeHardware {
             probeWiFi: { (.nearby, "Wi-Fi responded") },
             now: { self.clockLock.withLock { self.clock } },
             inquiryTimeout: timeout
-        ))
+        ), onChange: onChange)
     }
 
     func advanceClock() {
@@ -86,12 +86,52 @@ private func waitFor(_ condition: () -> Bool, timeout: Double = 3, file: StaticS
 
 @main struct PhonePresenceTests {
     static func main() {
+        changeNotifications()
         callbackIdentityAndCompletion()
         watchdog()
         radioTransitions()
         liveConnection()
         unsuccessfulRefresh()
         print("Phone presence tests passed")
+    }
+
+    private static func changeNotifications() {
+        let fake = FakeHardware()
+        var calls = 0
+        var monitor: PhonePresence!
+        monitor = fake.monitor {
+            precondition(Thread.isMainThread)
+            _ = monitor.snapshot()
+            calls += 1
+        }
+        defer {
+            monitor.stop()
+            monitor = nil
+        }
+
+        monitor.start()
+        waitFor { fake.observers.count == 1 && calls == 1 }
+        _ = monitor.snapshot()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        precondition(calls == 1)
+
+        let oldObserver = fake.observers[0]
+        oldObserver(.poweredOff)
+        monitor.stop()
+        monitor.start()
+        waitFor { fake.observers.count == 2 && calls == 2 }
+        oldObserver(.poweredOn)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        precondition(calls == 2 && fake.inquiries.isEmpty)
+
+        let inquiry = fake.poweredOn()
+        waitFor { calls == 3 }
+        fake.observers[1](.poweredOn)
+        inquiry.emit(.found(targetAddress))
+        waitFor { calls == 4 }
+        inquiry.emit(.completed(kIOReturnSuccess, aborted: false))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        precondition(calls == 4)
     }
 
     private static func callbackIdentityAndCompletion() {

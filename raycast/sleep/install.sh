@@ -18,7 +18,7 @@ trap '/bin/rm -rf -- "$work_dir"' EXIT
 bundle="$work_dir/Phone Sleep.app"
 /bin/mkdir -p "$bundle/Contents/MacOS"
 /usr/bin/xcrun swiftc -O -module-cache-path "$work_dir/modules" \
-  "$source_dir/main.swift" "$source_dir/BrightnessCycle.swift" "$source_dir/SleepDeadline.swift" \
+  "$source_dir/main.swift" "$source_dir/ControllerSchedule.swift" "$source_dir/BrightnessCycle.swift" "$source_dir/SleepDeadline.swift" \
   "$source_dir/PresencePolicy.swift" "$source_dir/PhonePresence.swift" "$source_dir/BluetoothConnectionCheck.swift" \
   -framework IOBluetooth -framework AppKit -framework SystemConfiguration \
   -o "$bundle/Contents/MacOS/lid-watcher"

@@ -17,7 +17,7 @@ On this Mac, launch the read-only Bluetooth status diagnostic through LaunchServ
 
 Replace both placeholders with actual paths. `--bluetooth-status` reports the existing connection. `--bluetooth-check` can make one connection attempt for a paired, disconnected phone.
 
-The watcher reads the current connection on each refresh, typically every half second. Wi-Fi and Bluetooth inquiry probes run every 10 seconds when available, and their observations expire after 30 seconds. Unknown or unavailable presence is not positive presence; the 20% battery cutoff still applies. An already-sleeping Mac does not continuously detect phone departure or automatically wake for this policy.
+The watcher refreshes on sensor, power, lid, display, or settings changes. Its fallback checks run every 5 seconds while monitoring and every 30 seconds while paused, with earlier checks for manual deadlines. Open, awake displays are sampled every half second while sleep prevention is active to preserve the latest brightness. Wi-Fi and Bluetooth inquiry probes run every 10 seconds when monitoring and available, and their observations expire after 30 seconds. Both sensors report unknown with no observation age while automatic control is off or an indefinite manual override is active. The status file updates on meaningful changes and can be up to a minute old when values stay steady. Unknown or unavailable presence is not positive presence; the 20% battery cutoff still applies. An already-sleeping Mac does not continuously detect phone departure or automatically wake for this policy.
 
 ## Install and control
 
