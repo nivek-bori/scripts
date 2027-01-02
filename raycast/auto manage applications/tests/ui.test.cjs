@@ -155,15 +155,15 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
   const quitPicker = shortcut("quit");
   assert.equal(quitPicker.tree.props.navigationTitle, "Change Interval: Localized Blob — Auto Quit");
   const choices = children(quitPicker.tree);
-  assert.equal(choices.length, 16);
-  assert.equal(choices[0].props.title, "1 minute");
-  assert.equal(choices[14].props.title, "15 minutes");
-  assert.equal(choices[15].props.title, "30 minutes");
+  assert.deepEqual(choices.map((item) => item.props.title), [
+    "1 minute", ...Array.from({ length: 14 }, (_, index) => `${index + 2} minutes`),
+    "30 minutes", "1 hour", "2 hours", "3 hours", "5 hours", "24 hours",
+  ]);
   assert.deepEqual(choices[15].props.accessories, [{ text: "Current" }]);
   pop();
 
   const minimizePicker = shortcut("minimize");
-  assert.equal(children(minimizePicker.tree).length, 15);
+  assert.equal(children(minimizePicker.tree).length, 21);
   assert.deepEqual(children(minimizePicker.tree)[4].props.accessories, [{ text: "Current" }]);
   pop();
   await enter("minimize");
@@ -185,35 +185,47 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
 
   const openPicker = shortcut("open");
   assert.deepEqual(children(openPicker.tree).find((item) => item.props.title === "7.5 minutes").props.accessories, [{ text: "Current" }]);
-  const chooseEight = actions(children(openPicker.tree).find((item) => item.props.title === "8 minutes"))[0];
+  const chooseDay = actions(children(openPicker.tree).find((item) => item.props.title === "24 hours"))[0];
   rejectWrite = true;
-  await chooseEight.props.onAction();
+  await chooseDay.props.onAction();
   flush();
   assert.equal(views.at(-1), openPicker);
   assert.equal(toasts.at(-1).title, "Could Not Update Settings");
   assert.equal(disk.apps[application.bundleId].open.minutes, 7.5);
   assert.equal(summary(), "Auto Maximize  ·  Minimize 5 min  ·  Quit 30 min");
   rejectWrite = false;
-  await chooseEight.props.onAction();
+  await chooseDay.props.onAction();
   flush();
   assert.equal(views.at(-1), ruleView);
   assert.deepEqual(accessories("open"), []);
-  assert.deepEqual(disk.apps[application.bundleId].open, rule(false, 8));
+  assert.deepEqual(disk.apps[application.bundleId].open, rule(false, 1440));
+  const savedOpenChoices = children(shortcut("open").tree);
+  assert.equal(savedOpenChoices.length, 21);
+  assert.deepEqual(savedOpenChoices.at(-1).props.accessories, [{ text: "Current" }]);
+  assert.equal(savedOpenChoices[15].props.title, "30 minutes");
+  await actions(savedOpenChoices[15])[0].props.onAction();
+  flush();
+  assert.equal(views.at(-1), ruleView);
+  assert.deepEqual(disk.apps[application.bundleId].open, rule(false, 30));
+  await actions(children(shortcut("open").tree).at(-1))[0].props.onAction();
+  flush();
+  assert.equal(views.at(-1), ruleView);
+  assert.deepEqual(disk.apps[application.bundleId].open, rule(false, 1440));
 
   await enter("open");
-  assert.deepEqual(accessories("open"), [{ text: "8 min" }]);
+  assert.deepEqual(accessories("open"), [{ text: "24 hr" }]);
   assert.deepEqual(accessories("quit"), []);
-  assert.equal(summary(), "Auto Maximize  ·  Minimize 5 min  ·  Open 8 min");
+  assert.equal(summary(), "Auto Maximize  ·  Minimize 5 min  ·  Open 24 hr");
   await enter("open");
   assert.deepEqual(accessories("open"), []);
   assert.deepEqual(accessories("quit"), []);
   assert.equal(summary(), "Auto Maximize  ·  Minimize 5 min");
   await enter("maximize");
   assert.deepEqual(accessories("maximize"), []);
-  assert.deepEqual(disk.apps[application.bundleId], { ...initial, quit: rule(false, 30), open: rule(false, 8), maximize: { enabled: false } });
+  assert.deepEqual(disk.apps[application.bundleId], { ...initial, quit: rule(false, 30), open: rule(false, 1440), maximize: { enabled: false } });
   pop();
   assert.equal(views.at(-1), root);
   assert.equal(rootItem().props.id, application.bundleId);
   assert.equal(summary(), "Auto Minimize 5 min");
-  t.diagnostic(`Return to ${rootItem().props.title}: ${summary()}; disabled Open retains 8 min`);
+  t.diagnostic(`Return to ${rootItem().props.title}: ${summary()}; disabled Open retains 24 hr`);
 });

@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const durations = Array.from({ length: 15 }, (_, index) => index + 1);
+export const durations = [...Array.from({ length: 15 }, (_, index) => index + 1), 30, 60, 120, 180, 300, 1440];
 const timedRules = ["quit", "minimize", "open"] as const;
 const legacyMaximizeNames = new Set(["Blob", "Notion", "Dia", "Whiteboard", "Grok Build"]);
 
@@ -61,12 +61,20 @@ export function intervalChoices(current: number): number[] {
   return durations.includes(current) ? durations : [...durations, current].sort((first, second) => first - second);
 }
 
+export function formatDuration(minutes: number, style: "short" | "long" = "short"): string {
+  const wholeHours = minutes % 60 === 0;
+  const value = wholeHours ? minutes / 60 : minutes;
+  if (style === "short") return `${value} ${wholeHours ? "hr" : "min"}`;
+  const unit = wholeHours ? "hour" : "minute";
+  return `${value} ${unit}${value === 1 ? "" : "s"}`;
+}
+
 export function formatSummary(settings: ResolvedAppSettings): string {
   const labels = { minimize: "Minimize", quit: "Quit", open: "Open", maximize: "Maximize" };
   const enabled: string[] = [];
   if (settings.maximize.enabled) enabled.push(labels.maximize);
   for (const rule of ["minimize", "quit", "open"] as const) {
-    if (settings[rule].enabled) enabled.push(`${labels[rule]} ${settings[rule].minutes} min`);
+    if (settings[rule].enabled) enabled.push(`${labels[rule]} ${formatDuration(settings[rule].minutes)}`);
   }
   return enabled.length ? `Auto ${enabled.join("  ·  ")}` : "";
 }
