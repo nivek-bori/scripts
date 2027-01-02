@@ -71,7 +71,7 @@ export default function SearchKnowledgeGraph() {
     typingTimer.current = setTimeout(() => {
       typingTimer.current = null;
       setTyping(false);
-    }, 300);
+    }, 400);
     setSearchText(text);
     setSelection(null);
     setSemantic(undefined);

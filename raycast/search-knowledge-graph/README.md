@@ -2,7 +2,7 @@
 
 A Raycast command that finds the notes in `~/Github/obsidian/knowledge_cache` that help with what you type.
 
-1. Run **Search Knowledge Graph**. After the notes load, an empty search bar shows the alphabetical list. Local title and body matches update as you type. The preview appears after a 300 ms pause and follows the selected note.
+1. Run **Search Knowledge Graph**. After the notes load, an empty search bar shows the alphabetical list. Local title and body matches update as you type. The preview appears after a 400 ms pause and follows the selected note.
 2. Arrow to a note to preview it. Press ↩ to expand it, Esc to return to the same row, or ⌘K to open the action panel and select **Open in Obsidian**.
 3. Use **Search with AI** from the action panel or press ⌘⇧↩ to run a semantic search. The question stays in the search bar through **Ranking notes…** and **Writing AI summary…**. The ranked list starts with **AI Summary**.
 4. Edit the question to return to local matches. Going back from a note keeps your question and selection. Exit to Raycast and launch the command again to start with a blank question.
