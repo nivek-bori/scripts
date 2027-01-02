@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const durations = [...Array.from({ length: 15 }, (_, index) => index + 1), 60, 120, 180, 300, 1440];
+export const durations = [...Array.from({ length: 15 }, (_, index) => index + 1), 30, 60, 120, 180, 300, 1440];
 const timedRules = ["quit", "minimize", "open"] as const;
 const legacyMaximizeNames = new Set(["Blob", "Notion", "Dia", "Whiteboard", "Grok Build"]);
 

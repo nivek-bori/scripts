@@ -163,7 +163,7 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
   pop();
 
   const minimizePicker = shortcut("minimize");
-  assert.equal(children(minimizePicker.tree).length, 20);
+  assert.equal(children(minimizePicker.tree).length, 21);
   assert.deepEqual(children(minimizePicker.tree)[4].props.accessories, [{ text: "Current" }]);
   pop();
   await enter("minimize");
@@ -200,9 +200,17 @@ test("Enter and Cmd+Enter update the pushed rule list and its parent", async (t)
   assert.deepEqual(accessories("open"), []);
   assert.deepEqual(disk.apps[application.bundleId].open, rule(false, 1440));
   const savedOpenChoices = children(shortcut("open").tree);
-  assert.equal(savedOpenChoices.length, 20);
+  assert.equal(savedOpenChoices.length, 21);
   assert.deepEqual(savedOpenChoices.at(-1).props.accessories, [{ text: "Current" }]);
-  pop();
+  assert.equal(savedOpenChoices[15].props.title, "30 minutes");
+  await actions(savedOpenChoices[15])[0].props.onAction();
+  flush();
+  assert.equal(views.at(-1), ruleView);
+  assert.deepEqual(disk.apps[application.bundleId].open, rule(false, 30));
+  await actions(children(shortcut("open").tree).at(-1))[0].props.onAction();
+  flush();
+  assert.equal(views.at(-1), ruleView);
+  assert.deepEqual(disk.apps[application.bundleId].open, rule(false, 1440));
 
   await enter("open");
   assert.deepEqual(accessories("open"), [{ text: "24 hr" }]);
