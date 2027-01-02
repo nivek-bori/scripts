@@ -1,6 +1,6 @@
 # AI Usage
 
-- **Native gauges** Use Raycast's ring gauge in Codex daily, Blob daily, Codex weekly, Claude order. The ring holds the provider icon, with the percentage and the provider/reset subtitle beside it. At quarter width, show one ring per page.
+- **Native gauges** Use Raycast's ring gauge in Daily Codex, Blob daily, Codex weekly, Claude order. The ring holds the provider icon, with the percentage and the provider/reset subtitle beside it. At quarter width, show one ring per page.
 - **Daily ring** Percentage of today's allowance, with the allowance as the subtitle (`Codex · 11%`). Past it, say how far over. Prefix `~` when the midnight value is inferred; say `No baseline yet` on a neutral ring when no reading precedes midnight.
 - **Progress** The native ring shows the left or used fraction, per preference. By what is left, more than 40% is green, more than 20% through 40% is yellow, and 0% through 20% is red. Unknown is neutral.
 - **Detail** Group windows by provider. Show local reset timestamps, last successful reads, and recovery actions.

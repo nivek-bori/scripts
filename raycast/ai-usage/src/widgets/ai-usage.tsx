@@ -58,7 +58,7 @@ export default function AIUsageWidget() {
           <Widget.Gauges.Item
             key={id}
             id={id}
-            title={isDaily ? `${providerNames[provider]} Daily` : providerNames[provider]}
+            title={isDaily ? "Daily Codex" : providerNames[provider]}
             value={value}
             subtitle={subtitle.filter(Boolean).join(" · ")}
             fraction={left === undefined ? undefined : fill(left, display)}

@@ -1,6 +1,6 @@
 # AI Usage for Raycast
 
-A private macOS Root Search widget for Codex, Blob, and Claude. It uses Raycast's native ring gauges, in this order: Codex today, Blob's daily window, the Codex weekly window, and Claude. At quarter width, Raycast shows one gauge per page; press ⌘⇧↑ or ⌘⇧↓ to page through them. Larger widget widths show more gauges per page. **Show AI Usage** lists the other windows, reset times, and when each provider was last read.
+A private macOS Root Search widget for Codex, Blob, and Claude. It uses Raycast's native ring gauges, in this order: Daily Codex, Blob's daily window, the Codex weekly window, and Claude. At quarter width, Raycast shows one gauge per page; press ⌘⇧↑ or ⌘⇧↓ to page through them. Larger widget widths show more gauges per page. **Show AI Usage** lists the other windows, reset times, and when each provider was last read.
 
 A provider's rings are hidden when its CLI is missing, or when it is signed out or lacks Keychain access. The detail command still lists it so you can diagnose setup.
 
