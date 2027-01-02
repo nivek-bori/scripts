@@ -2,6 +2,7 @@
 # @raycast.schemaVersion 1
 # @raycast.title Pause MyDay
 # @raycast.mode compact
+# @raycast.icon myday.png
 # @raycast.argument1 { "type": "text", "placeholder": "Hours", "optional": true }
 # @raycast.argument2 { "type": "text", "placeholder": "Minutes", "optional": true }
 
