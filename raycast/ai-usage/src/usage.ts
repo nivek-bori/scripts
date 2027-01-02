@@ -205,28 +205,38 @@ export function track(history: Sample[] = [], reading: Reading, at: number): Sam
   return [...kept, current];
 }
 
-export type Daily = { allowance: number; usedToday: number; left: number; week: Window };
+export type Daily = { allowance: number; usedToday: number; left: number; estimated: boolean };
 
-export function dailyAllowance(record: Record | undefined, now: number, budget = defaultBudget): Daily | undefined {
+export function dailyAllowance(record: Record | undefined, now: number, budget = defaultBudget): Daily | "no-baseline" | undefined {
   const week = weeklyWindow(record?.reading);
   if (week?.resetsAt === undefined || week.resetsAt <= now || record?.fetchedAt === undefined) return undefined;
   const current = { at: record.fetchedAt, usedPercent: week.usedPercent, resetsAt: week.resetsAt };
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const weekStart = week.resetsAt - 7 * day;
   let start = 0;
+  let estimated = false;
   if (midnight > weekStart) {
-    const points = [{ at: weekStart, usedPercent: 0 }, ...earlierThisWeek(record.history ?? [], current), current];
+    const points = [...earlierThisWeek(record.history ?? [], current), current];
     const next = points.findIndex((point) => point.at > midnight);
-    const before = points[(next === -1 ? points.length : next) - 1] ?? points[0];
+    const before = points[(next === -1 ? points.length : next) - 1];
+    if (!before) return "no-baseline";
     const after = points[next];
     start = !after ? before.usedPercent : before.usedPercent +
       (after.usedPercent - before.usedPercent) * (midnight - before.at) / (after.at - before.at);
+    estimated = before.at !== midnight && before.usedPercent !== after?.usedPercent;
   }
   const clockShift = (new Date(week.resetsAt).getTimezoneOffset() - new Date(midnight).getTimezoneOffset()) * 60_000;
   const allowance = (budget - start) / Math.max(1, (week.resetsAt - midnight - clockShift) / day);
   const usedToday = week.usedPercent - start;
   const left = allowance > 0 ? (allowance - usedToday) / allowance * 100 : 0;
-  return { allowance, usedToday, left, week };
+  return { allowance, usedToday, left, estimated };
+}
+
+export function dailyValue({ allowance, usedToday, left, estimated }: Daily, display: Display): string {
+  const value = allowance <= 0 ? "Budget spent"
+    : usedToday > allowance ? `${Math.max(1, Math.ceil(-left - 1e-9))}% over`
+    : shareLabel(left, display);
+  return estimated ? `~${value}` : value;
 }
 
 export function parseBudget(value: string | undefined): number {

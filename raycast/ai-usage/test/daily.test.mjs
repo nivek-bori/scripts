@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  dailyAllowance, fill, parseBudget, refresh, restoreSnapshot, shareLabel, track, UsageError, visibleRings,
+  dailyAllowance, dailyValue, fill, parseBudget, refresh, restoreSnapshot, shareLabel, track, UsageError, visibleRings,
 } from "../src/usage.ts";
 
 const day = 86_400_000;
@@ -17,33 +17,52 @@ test("Worked example: 38% used, 31% before today, 4 days left", () => {
   const daily = dailyAllowance(record(38, [sample(midnight, 31)]), now);
   close(daily.allowance, 11);
   close(daily.usedToday, 7);
-  assert.equal(shareLabel(daily.left, "left"), "36% left");
-  assert.equal(shareLabel(daily.left, "used"), "64% used");
+  assert.equal(daily.estimated, false);
+  assert.equal(dailyValue(daily, "left"), "36% left");
+  assert.equal(dailyValue(daily, "used"), "64% used");
+  assert.equal(shareLabel(0.5, "used"), ">99% used");
   close(fill(daily.left, "left") + fill(daily.left, "used"), 1);
 });
 
-test("Midnight usage is interpolated between the surrounding readings, including multi-day gaps", () => {
-  const overnight = [sample(midnight - day / 4, 30), sample(midnight + day / 4, 34)];
-  close(dailyAllowance(record(38, overnight), now).usedToday, 6);
-  const gap = [sample(midnight - 2 * day, 20), sample(midnight + day / 2, 45)];
-  close(dailyAllowance(record(45, gap), now).usedToday, 5);
+test("A first run has no baseline until a reading precedes midnight", () => {
+  assert.equal(dailyAllowance(record(14, undefined), now), "no-baseline");
+  assert.equal(dailyAllowance(record(14, [sample(midnight + 60_000, 2)]), now), "no-baseline");
+  const tomorrow = dailyAllowance(record(15, track([], week(14), now), midnight + day + 60_000), midnight + day + 60_000);
+  assert.equal(tomorrow.estimated, true);
 });
 
-test("A first run assumes an even pace since the window began", () => {
-  close(dailyAllowance(record(35, undefined), now).usedToday, 5);
+test("Differing readings around midnight are marked estimated, however close", () => {
+  for (const gap of [60_000, day / 4, 2 * day]) {
+    const daily = dailyAllowance(record(38, [sample(midnight - gap, 30), sample(midnight + Math.min(gap, day / 4), 34)]), now);
+    assert.ok(daily.usedToday > 4 && daily.usedToday < 8);
+    assert.equal(daily.estimated, true);
+    assert.match(dailyValue(daily, "left"), /^~\d+% left$/);
+    assert.match(dailyValue(daily, "used"), /^~\d+% used$/);
+  }
+});
+
+test("Equal readings around midnight are measured, including after a flat run is compacted", () => {
+  let history = [];
+  for (const at of [-2 * 3600_000, -300_000, 300_000, 3600_000]) history = track(history, week(2), midnight + at);
+  const daily = dailyAllowance(record(14, history), now);
+  close(daily.usedToday, 12);
+  assert.equal(daily.estimated, false);
+  assert.equal(dailyValue(daily, "left"), "34% left");
 });
 
 test("A window that starts today, and readings from the last one, begin at zero", () => {
   const next = now - 60_000 + 7 * day;
   const daily = dailyAllowance(record(3, [sample(midnight - 60_000, 90, now - 60_000)], now, next), now);
   close(daily.usedToday, 3);
+  assert.equal(daily.estimated, false);
   close(daily.allowance, 75 / ((next - midnight) / day));
 });
 
-test("A stale reading from before midnight counts nothing toward today", () => {
+test("A stale reading from before midnight is an estimate with nothing used today", () => {
   const daily = dailyAllowance(record(31, undefined, midnight - 3600_000), now);
   close(daily.usedToday, 0);
   close(daily.allowance, 11);
+  assert.equal(daily.estimated, true);
 });
 
 test("Readings from a clock set ahead are ignored, and higher ones are capped after an early reset", () => {

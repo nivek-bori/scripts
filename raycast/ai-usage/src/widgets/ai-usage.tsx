@@ -2,7 +2,7 @@ import { Action, ActionPanel, Icon, LaunchType, Widget, launchCommand, openExten
 import { countdown, percent, reset, status, usageColor } from "../presentation.ts";
 import { budget, display, useUsage } from "../store.ts";
 import {
-  dailyAllowance, fill, mainWindow, percentLabel, providerNames, remaining, shareLabel, visibleRings, weeklyWindow,
+  dailyAllowance, dailyValue, fill, mainWindow, percentLabel, providerNames, remaining, visibleRings, weeklyWindow,
 } from "../usage.ts";
 
 function showUsage(provider?: string) {
@@ -29,11 +29,12 @@ export default function AIUsageWidget() {
         </ActionPanel>
       }
     >
-      <Widget.EmptyState title="No provider CLIs found" subtitle="Install and sign in to Codex, Claude, or Blob" />
+      <Widget.EmptyState title="No providers connected" subtitle="Install and sign in to Codex, Claude, or Blob" />
       {visibleRings(snapshot).map(({ id, provider }) => {
         const record = snapshot[provider];
         const isDaily = id === "codex-daily";
-        const daily = isDaily ? dailyAllowance(record, now, budget) : undefined;
+        const allowance = isDaily ? dailyAllowance(record, now, budget) : undefined;
+        const daily = allowance === "no-baseline" ? undefined : allowance;
         const window = id === "claude" ? mainWindow(record?.reading)
           : id === "blob" ? record?.reading?.windows.find((entry) => entry.id === "daily")
           : weeklyWindow(record?.reading);
@@ -41,10 +42,8 @@ export default function AIUsageWidget() {
         const stale = Boolean(record?.reading && record.issue);
         const resetText = window?.resetsAt && window.resetsAt > now ? countdown(window.resetsAt, now) : window ? reset(window, now) : undefined;
         const updated = record?.fetchedAt ? new Date(record.fetchedAt).toLocaleString() : undefined;
-        const value = daily
-          ? daily.allowance <= 0 ? "Budget spent"
-            : daily.usedToday > daily.allowance ? `${Math.max(1, Math.ceil(-daily.left - 1e-9))}% over`
-            : shareLabel(daily.left, display)
+        const value = allowance === "no-baseline" ? "No baseline yet"
+          : daily ? dailyValue(daily, display)
           : window ? isDaily && window.resetsAt === undefined ? reset(window, now) : percent(window, now, display)
           : record?.reading?.unlimited ? "Unlimited" : status(record, now);
         const subtitle = isDaily
@@ -52,7 +51,7 @@ export default function AIUsageWidget() {
           : [providerNames[provider], resetText, stale ? "Stale" : undefined];
         const resets = window?.resetsAt ? `${isDaily ? "Weekly limit resets" : "Resets"} at ${new Date(window.resetsAt).toLocaleString()}` : resetText;
         const tooltip = [
-          daily ? `${Math.round(daily.usedToday * 10) / 10}% of the weekly limit used today` : undefined,
+          daily ? `${daily.estimated ? "~" : ""}${Math.round(daily.usedToday * 10) / 10}% of the weekly limit used today` : undefined,
           resets, updated ? `Updated ${updated}` : undefined, stale ? status(record, now) : undefined,
         ].filter(Boolean).join(" · ");
         return (

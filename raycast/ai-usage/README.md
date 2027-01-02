@@ -8,8 +8,9 @@ A provider's rings are hidden when its CLI is missing, or when it is signed out 
 
 - **Allowance** (budget − weekly % used at local midnight) ÷ max(1, days from that midnight to the weekly reset, fractions included). **Weekly Budget (%)** sets the budget, 75 by default.
 - **Ring** The share of today's allowance left. Past it, the ring shows how far over; with no budget left, **Budget spent**. The subtitle is the allowance as a percentage of the weekly limit.
-- **Start of day** Usage at midnight is interpolated in time between the last stored reading before it and the first one after it, so a gap is split evenly. The start of the weekly window counts as a 0% reading, so a first run, or a long gap from before this window, assumes an even pace since the reset. A window that starts today begins at 0%.
-- **Limits of the estimate** Use during a gap can land on the wrong side of midnight. Earlier readings are capped at the current one, so after an early reset with the same reset date, use counts from the reset. Midnight follows the Mac's current time zone.
+- **Start of day** Usage at midnight is interpolated in time between the last stored reading before it and the first one after it, so a gap is split evenly. With no stored reading from before midnight, such as on a first run, the ring reads **No baseline yet**. A window that starts today begins at 0%.
+- **Estimates** A `~` marks a midnight value that was not measured: the readings around midnight differ, however close together, or the newest reading is from before midnight. Equal readings on both sides count as measured.
+- **Limits of the estimate** Use during a gap can land on the wrong side of midnight. Earlier readings are capped at the current one, so after an early reset with the same reset date, use counts from the reset, without a \`~\`. Midnight follows the Mac's current time zone.
 
 **Percentages** switches every ring and the detail list between **% left** (default) and **% used**. Colors always track how close a limit is to running out.
 
