@@ -2,10 +2,22 @@
 # @raycast.schemaVersion 1
 # @raycast.title Pause MyDay
 # @raycast.mode compact
-# @raycast.argument1 { "type": "text", "placeholder": "15m or 2h" }
+# @raycast.argument1 { "type": "text", "placeholder": "Hours", "optional": true }
+# @raycast.argument2 { "type": "text", "placeholder": "Minutes", "optional": true }
 
-if [[ $# != 1 || ! $1 =~ ^[1-9][0-9]{0,4}[mh]$ ]]; then
-  echo "Enter minutes or hours, e.g. 15m or 2h (maximum 7 days)."
+hours=${1:-0}
+minutes=${2:-0}
+if [[ $# -gt 2 || ! $hours =~ ^[0-9]{1,5}$ || ! $minutes =~ ^[0-9]{1,5}$ ]]; then
+  echo "Enter whole numbers for Hours and Minutes."
+  exit 1
+fi
+
+total=$((10#$hours * 60 + 10#$minutes))
+if (( total == 0 )); then
+  echo "Enter at least one minute."
+  exit 1
+elif (( total > 10080 )); then
+  echo "Maximum pause is 7 days."
   exit 1
 fi
 
@@ -15,7 +27,7 @@ if [[ ! -S "$socket" ]]; then
   exit 1
 fi
 
-reply=$(printf '%s\n' "$1" | /usr/bin/nc -U -w 15 "$socket" 2>/dev/null) || reply=
+reply=$(printf '%sm\n' "$total" | /usr/bin/nc -U -w 15 "$socket" 2>/dev/null) || reply=
 case "$reply" in
   "MyDay paused until "*) echo "$reply" ;;
   "Maximum pause is 7 days.") echo "$reply"; exit 1 ;;
