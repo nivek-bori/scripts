@@ -71,7 +71,7 @@ export default function SearchKnowledgeGraph() {
     typingTimer.current = setTimeout(() => {
       typingTimer.current = null;
       setTyping(false);
-    }, 250);
+    }, 100);
     setSearchText(text);
     setSelection(null);
     setSemantic(undefined);
@@ -79,7 +79,7 @@ export default function SearchKnowledgeGraph() {
 
   async function search() {
     const query = currentText.current.trim();
-    if (!query || typingTimer.current !== null) return;
+    if (!query) return;
     activeSearch.current?.abort();
     const controller = new AbortController();
     activeSearch.current = controller;
@@ -124,8 +124,8 @@ export default function SearchKnowledgeGraph() {
   const result = semantic?.status === "complete" ? semantic : undefined;
   const failure = semantic?.status === "failed" ? semantic.error : undefined;
   const noSemanticMatches = result?.notes.length === 0;
-  const visibleNotes = loading || typing || failure ? [] : result?.notes ?? matchLocalNotes(library.notes, query);
-  const searchAction = !loading && !typing && query && !result?.notes.length ? (
+  const visibleNotes = loading || failure ? [] : result?.notes ?? matchLocalNotes(library.notes, query);
+  const searchAction = !loading && query && !result?.notes.length ? (
     <Action title="Search with AI" icon={Icon.Stars} shortcut={{ modifiers: ["cmd", "shift"], key: "return" }} onAction={search} />
   ) : null;
   const emptyTitle = failure ? "Search failed"
@@ -140,9 +140,9 @@ export default function SearchKnowledgeGraph() {
       onSearchTextChange={editSearch}
       onSelectionChange={setSelection}
       selectedItemId={selection ?? undefined}
-      isLoading={loading && !typing}
+      isLoading={loading}
       filtering={false}
-      isShowingDetail={visibleNotes.length > 0}
+      isShowingDetail={!typing && visibleNotes.length > 0}
     >
       {ranking || answering ? (
         <List.EmptyView
@@ -151,8 +151,8 @@ export default function SearchKnowledgeGraph() {
         />
       ) : (
         <List.EmptyView
-          title={typing ? "" : emptyTitle}
-          description={typing ? undefined : failure ?? library?.error}
+          title={emptyTitle}
+          description={failure ?? library?.error}
           actions={searchAction && (
             <ActionPanel>
               {searchAction}
@@ -161,7 +161,7 @@ export default function SearchKnowledgeGraph() {
           )}
         />
       )}
-      {!library && !typing && <List.Item id="loading" title="Loading notes…" />}
+      {!library && <List.Item id="loading" title="Loading notes…" />}
       {result?.answer && (
         <List.Item
           id="answer"
